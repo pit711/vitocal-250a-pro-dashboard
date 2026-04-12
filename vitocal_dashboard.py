@@ -126,9 +126,13 @@ REGS = [
     (87, "wp1_pressure",     "WP1 Wasserdruck",             "bar",10, True,  "wp1"),
     (88, "wp1_pump_soll",    "WP1 Sek.pumpe Soll",          "%",  1, False, "wp1"),
     (89, "wp1_mixer",        "WP1 Mischer RL-Anhebung",     "%",  1, False, "wp1"),
-    (90, "wp1_volume_flow",  "WP1 Volumenstrom",            "m³/h",10,True, "wp1"),
+    # IR[90] Volumenstrom und IR[92] Verdichterfrequenz sind in der offiziellen
+    # Parameterliste dokumentiert, werden aber von der aktuellen Firmware NICHT
+    # ueber Modbus geliefert (immer 0). Diese Werte sind nur ueber die Climatix
+    # Cloud API verfuegbar. Register bleiben definiert fuer zukuenftige Firmware.
+    (90, "wp1_volume_flow",  "WP1 Volumenstrom*",           "m³/h",10,True, "wp1"),
     (91, "wp1_manual_mode",  "WP1 Manueller Betrieb",       "",   1, False, "wp1"),
-    (92, "wp1_comp_freq",    "WP1 Verdichter Frequenz",     "Hz", 1, False, "wp1"),
+    (92, "wp1_comp_freq",    "WP1 Verdichter Frequenz*",    "Hz", 1, False, "wp1"),
 
     # --- Waermepumpe 1 Erweitert ---
     (135,"wp1_defrost_lvl",  "WP1 Abtau Bedarf",            "%",  1, False, "wp1"),
@@ -816,16 +820,16 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
     </g>
     <!-- Titel -->
     <text class="box-hdr" x="140" y="142" text-anchor="middle">Waermepumpe 1</text>
-    <!-- Verdichter Frequenz (Hauptwert) -->
+    <!-- Leistungs-Soll (Hauptwert) -->
     <text fill="#e6edf3" font-size="28" font-weight="700" x="140" y="185" text-anchor="middle">
-      <tspan class="val" id="v-comp-freq">--</tspan><tspan fill="var(--muted)" font-size="14"> Hz</tspan>
+      <tspan class="val" id="v-wp1-pwr">--</tspan><tspan fill="var(--muted)" font-size="14"> %</tspan>
     </text>
     <!-- Betriebszustand -->
     <text fill="var(--muted)" font-size="11" x="140" y="205" text-anchor="middle" id="v-wp1-mode-txt">--</text>
-    <!-- Leistung + Druck -->
+    <!-- Druck + Pumpe -->
     <text fill="var(--muted)" font-size="11" x="140" y="245" text-anchor="middle">
-      Leistung <tspan fill="#e6edf3" font-weight="700" id="v-wp1-pwr">--</tspan>%
-      &#160;&#160;Druck <tspan fill="#e6edf3" font-weight="700" id="v-psys">--</tspan> bar
+      Druck <tspan fill="#e6edf3" font-weight="700" id="v-psys">--</tspan> bar
+      &#160;&#160;Pumpe <tspan fill="#e6edf3" font-weight="700" id="v-wp1-pump2">--</tspan>%
     </text>
     <text class="box-sub" x="140" y="370" text-anchor="middle">Vitocal 250-A Pro</text>
   </g>
@@ -855,10 +859,10 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
   <!-- Anlagen-RL Temp nahe Puffer -->
   <text class="pipe-lbl ret-t" x="360" y="498">RL <tspan class="val" id="v-return-main">--</tspan> deg C</text>
 
-  <!-- Volumenstrom + Mischer RL-Anhebung zwischen Pipes -->
+  <!-- Mischer RL-Anhebung zwischen Pipes -->
   <g transform="translate(290 270)">
     <text fill="var(--muted)" font-size="10" text-anchor="middle">
-      <tspan fill="#79b8ff" font-weight="600" id="v-vol-flow">--</tspan> m3/h
+      Mischer <tspan fill="#d29922" font-weight="600" id="v-wp1-mixval">--</tspan>%
     </text>
   </g>
 
@@ -1054,8 +1058,8 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
       <text class="stat-v" y="32"><tspan class="val" id="v-wp1-defr">--</tspan><tspan class="u"> %</tspan></text>
     </g>
     <g transform="translate(940 100)">
-      <text class="stat-lbl">WP1 Volumenstrom</text>
-      <text class="stat-v" y="32"><tspan class="val" id="v-vol-flow2">--</tspan><tspan class="u"> m3/h</tspan></text>
+      <text class="stat-lbl">WP1 Sek.pumpe</text>
+      <text class="stat-v" y="32"><tspan class="val" id="v-wp1-pump3">--</tspan><tspan class="u"> %</tspan></text>
     </g>
   </g>
 </svg>
@@ -1079,8 +1083,7 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
     <button class="preset" data-preset="hk">Heizkreise</button>
     <button class="preset" data-preset="ww">Warmwasser</button>
     <button class="preset" data-preset="wp1_temp">WP1 Temp.</button>
-    <button class="preset" data-preset="verdichter">Verdichter</button>
-    <button class="preset" data-preset="druck">Druck/Volumen</button>
+    <button class="preset" data-preset="druck">Druck</button>
     <button class="preset" data-preset="mischer">Mischer</button>
     <button class="preset" data-preset="pumpen">Pumpen/Leistung</button>
     <button class="preset" data-preset="fuellstand">Fuellstand</button>
@@ -1329,11 +1332,11 @@ async function tick(){
     setVal("v-outdoor", getv(v,"t_outdoor"), 1, tempColor);
 
     // WP1 Box
-    setVal("v-comp-freq", getv(v,"wp1_comp_freq"), 0);
+    setVal("v-wp1-pwr",  getv(v,"wp1_power_soll"), 0);
     const wpModeEl=document.getElementById("v-wp1-mode-txt");
     if(wpModeEl) wpModeEl.textContent=WP_MODES[getv(v,"wp1_op_mode")]||"--";
-    setVal("v-wp1-pwr",  getv(v,"wp1_power_soll"), 0);
     setVal("v-psys",     getv(v,"wp1_pressure"),    2, pressColor);
+    setVal("v-wp1-pump2",getv(v,"wp1_pump_soll"),   0);
 
     // Pipes WP <-> Puffer
     setVal("v-wp1-flow",    getv(v,"wp1_flow_temp"),  1, tempColor);
@@ -1341,7 +1344,7 @@ async function tick(){
     setVal("v-flow-main",   getv(v,"t_flow_main"),    1, tempColor);
     setVal("v-return-main", getv(v,"t_return_main"),  1, tempColor);
     setVal("v-wp1-pump",    getv(v,"wp1_pump_soll"),  0);
-    setVal("v-vol-flow",    getv(v,"wp1_volume_flow"),1);
+    setVal("v-wp1-mixval",  getv(v,"wp1_mixer"),      0);
 
     // Puffer
     setVal("v-buf-top",    getv(v,"buf_top"),    1, tempColor);
@@ -1397,7 +1400,7 @@ async function tick(){
     setVal("v-buf-eh",    getv(v,"buf_eheater_h"),     0);
     setVal("v-wp1-plim",  getv(v,"wp1_power_limit"),   0);
     setVal("v-wp1-defr",  getv(v,"wp1_defrost_lvl"),   0);
-    setVal("v-vol-flow2", getv(v,"wp1_volume_flow"),  1);
+    setVal("v-wp1-pump3", getv(v,"wp1_pump_soll"),    0);
 
     // Alle Daten Tabelle
     updateDataTable(v);
@@ -1448,17 +1451,11 @@ const PRESETS={
     colors:["#f85149","#3fb950","#ffc277","#d2a8ff","#ff9e64"],
     unit:"deg C"
   },
-  verdichter:{
-    keys:["wp1_comp_freq"],
-    labels:["Verdichter Frequenz"],
-    colors:["#f85149"],
-    unit:"Hz"
-  },
   druck:{
-    keys:["wp1_pressure","wp1_volume_flow"],
-    labels:["Wasserdruck (bar)","Volumenstrom (m3/h)"],
-    colors:["#3fb950","#58a6ff"],
-    unit:""
+    keys:["wp1_pressure"],
+    labels:["WP1 Wasserdruck"],
+    colors:["#3fb950"],
+    unit:"bar"
   },
   mischer:{
     keys:["hk1_mix","hk2_mix","hk3_mix","wp1_mixer"],
