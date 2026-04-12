@@ -643,6 +643,48 @@ svg.schem{display:block;min-width:900px;width:100%;height:auto;font-family:inher
 .data-filter input:focus{border-color:var(--accent)}
 .data-filter .count{color:var(--muted);font-size:12px}
 
+/* ========== Beta Dashboard ========== */
+.beta-wrap{padding:16px;max-width:1360px;margin:0 auto}
+.beta-toolbar{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.beta-lock{padding:10px 20px;border:2px solid var(--border);border-radius:10px;background:var(--panel);
+           color:var(--muted);font-size:14px;font-weight:600;cursor:pointer;transition:.2s;font-family:inherit}
+.beta-lock:hover{border-color:var(--accent);color:var(--text)}
+.beta-lock.unlocked{border-color:var(--warn);color:var(--warn);background:#2a1c1c}
+.beta-lock-hint{font-size:12px;color:var(--muted)}
+.beta-grid{display:grid;gap:14px;grid-template-columns:1fr 1fr 1fr;grid-template-rows:auto}
+@media(max-width:900px){.beta-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:600px){.beta-grid{grid-template-columns:1fr}}
+.bp{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px;position:relative}
+.bp-title{font-size:13px;font-weight:700;margin-bottom:10px;display:flex;align-items:center;gap:8px}
+.bp-title .bp-icon{font-size:18px}
+.bp-rows{display:flex;flex-direction:column;gap:6px}
+.bp-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px}
+.bp-label{font-size:12px;color:var(--muted);flex:1;min-width:0}
+.bp-val{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.bp-unit{font-size:11px;color:var(--muted);margin-left:2px;font-weight:400}
+.bp-edit{display:none;align-items:center;gap:4px}
+.bp-edit.active{display:flex}
+.bp-edit .bp-arr{width:28px;height:28px;border:1px solid var(--border);border-radius:6px;background:var(--bg);
+                color:var(--text);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;
+                transition:.15s;font-family:inherit;padding:0}
+.bp-edit .bp-arr:hover{border-color:var(--accent);background:#1a2233}
+.bp-edit .bp-arr:active{background:var(--accent);color:#fff}
+.bp-edit input{width:60px;padding:4px 6px;border:1px solid var(--border);border-radius:6px;background:var(--bg);
+              color:var(--text);font-size:14px;text-align:center;font-family:ui-monospace,monospace;outline:none}
+.bp-edit input:focus{border-color:var(--accent)}
+.bp-edit .bp-send{padding:4px 10px;border:none;border-radius:6px;background:var(--accent);color:#fff;
+                  font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+.bp-edit .bp-send:hover{background:#4090ef}
+.bp-status{font-size:10px;position:absolute;bottom:4px;right:10px}
+.bp-separator{height:1px;background:var(--border);margin:4px 0}
+.bp .bp-mode{font-size:12px;color:var(--accent);font-weight:600}
+.bp-wide{grid-column:1/-1}
+.bp-pipe{display:flex;align-items:center;gap:12px;padding:8px 14px;background:var(--panel);
+         border:1px solid var(--border);border-radius:10px}
+.bp-pipe .bp-pipe-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+.bp-pipe .bp-pipe-label{font-size:12px;color:var(--muted);flex:1}
+.bp-pipe .bp-pipe-val{font-size:15px;font-weight:700}
+
 /* ========== Steuerung Tab ========== */
 .ctrl-wrap{padding:16px;max-width:1360px;margin:0 auto}
 .ctrl-warn{background:#2a1c1c;border:1px solid #5a3030;border-radius:8px;padding:12px 16px;
@@ -764,6 +806,7 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
 
 <div class="tab-bar">
   <button class="tab-btn active" data-tab="dashboard">Dashboard</button>
+  <button class="tab-btn" data-tab="beta">Beta-Dashboard</button>
   <button class="tab-btn" data-tab="alle-daten">Alle Daten</button>
   <button class="tab-btn" data-tab="steuerung">Steuerung</button>
 </div>
@@ -1102,6 +1145,172 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
 </main>
 </div><!-- /tab-dashboard -->
 
+<div id="tab-beta" class="tab-pane">
+<div class="beta-wrap">
+  <div class="beta-toolbar">
+    <button class="beta-lock" id="beta-lock-btn">Steuerung freigeben</button>
+    <span class="beta-lock-hint" id="beta-lock-hint">Klicken um Sollwerte editierbar zu machen</span>
+  </div>
+
+  <!-- System Status -->
+  <div style="display:flex;gap:14px;margin-bottom:14px;flex-wrap:wrap">
+    <div class="bp" style="flex:1;min-width:200px">
+      <div class="bp-title"><span class="bp-icon">&#127777;</span> Aussen</div>
+      <div class="bp-rows">
+        <div class="bp-row"><span class="bp-label">Temperatur</span><span class="bp-val" id="b-outdoor">--<span class="bp-unit"> deg C</span></span></div>
+      </div>
+    </div>
+    <div class="bp" style="flex:2;min-width:300px">
+      <div class="bp-title"><span class="bp-icon">&#9881;</span> System</div>
+      <div class="bp-rows">
+        <div class="bp-row"><span class="bp-label">Betriebsart</span><span class="bp-val bp-mode" id="b-sys-mode">--</span></div>
+        <div class="bp-row"><span class="bp-label">Anlagen-VL / RL</span><span class="bp-val"><span id="b-vl">--</span> / <span id="b-rl">--</span><span class="bp-unit"> deg C</span></span></div>
+        <div class="bp-row">
+          <span class="bp-label">VL-Soll</span>
+          <span class="bp-val" id="b-vl-soll-ro">--<span class="bp-unit"> deg C</span></span>
+          <span class="bp-edit" data-hr="4" data-step="1" id="be-vl-soll"></span>
+        </div>
+        <div class="bp-row">
+          <span class="bp-label">SG Ready</span>
+          <span class="bp-val" id="b-sg-ro">--</span>
+          <span class="bp-edit" data-hr="7" data-enum="0:EVU-Sperre,1:Normal,2:Erhoet,3:Max" id="be-sg"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="beta-grid">
+    <!-- WP1 -->
+    <div class="bp">
+      <div class="bp-title"><span class="bp-icon">&#10052;</span> Waermepumpe 1</div>
+      <div class="bp-rows">
+        <div class="bp-row"><span class="bp-label">Betriebszustand</span><span class="bp-val bp-mode" id="b-wp-mode">--</span></div>
+        <div class="bp-row"><span class="bp-label">Leistung</span><span class="bp-val" id="b-wp-pwr">--<span class="bp-unit"> %</span></span></div>
+        <div class="bp-row"><span class="bp-label">VL / RL Sek.</span><span class="bp-val"><span id="b-wp-vl">--</span> / <span id="b-wp-rl">--</span><span class="bp-unit"> deg C</span></span></div>
+        <div class="bp-row"><span class="bp-label">Wasserdruck</span><span class="bp-val" id="b-wp-press">--<span class="bp-unit"> bar</span></span></div>
+        <div class="bp-row"><span class="bp-label">Sek.pumpe / Mischer</span><span class="bp-val"><span id="b-wp-pump">--</span> / <span id="b-wp-mix">--</span><span class="bp-unit"> %</span></span></div>
+        <div class="bp-separator"></div>
+        <div class="bp-row">
+          <span class="bp-label">Ext. Betriebsart</span>
+          <span class="bp-val" id="b-wp-extmode-ro">--</span>
+          <span class="bp-edit" data-hr="10" data-enum="0:Standby,1:Heizen,2:Kuehlen" id="be-wp-mode"></span>
+        </div>
+        <div class="bp-row">
+          <span class="bp-label">Ext. Leistungs-Soll</span>
+          <span class="bp-val" id="b-wp-extpwr-ro">--<span class="bp-unit"> %</span></span>
+          <span class="bp-edit" data-hr="12" data-step="5" id="be-wp-pwr"></span>
+        </div>
+        <div class="bp-row">
+          <span class="bp-label">Ext. VL-Soll</span>
+          <span class="bp-val" id="b-wp-exttemp-ro">--<span class="bp-unit"> deg C</span></span>
+          <span class="bp-edit" data-hr="13" data-step="1" id="be-wp-temp"></span>
+        </div>
+      </div>
+      <div class="bp-status" id="b-wp-st"></div>
+    </div>
+
+    <!-- Puffer -->
+    <div class="bp">
+      <div class="bp-title"><span class="bp-icon">&#127786;</span> Pufferspeicher</div>
+      <div class="bp-rows">
+        <div class="bp-row"><span class="bp-label">Betriebszustand</span><span class="bp-val bp-mode" id="b-buf-mode">--</span></div>
+        <div class="bp-row"><span class="bp-label">Oben</span><span class="bp-val" id="b-buf-t">--<span class="bp-unit"> deg C</span></span></div>
+        <div class="bp-row"><span class="bp-label">Oben-Mitte</span><span class="bp-val" id="b-buf-tm">--<span class="bp-unit"> deg C</span></span></div>
+        <div class="bp-row"><span class="bp-label">Unten-Mitte</span><span class="bp-val" id="b-buf-bm">--<span class="bp-unit"> deg C</span></span></div>
+        <div class="bp-row"><span class="bp-label">Unten</span><span class="bp-val" id="b-buf-b">--<span class="bp-unit"> deg C</span></span></div>
+        <div class="bp-row"><span class="bp-label">Soll / Fuellstand</span><span class="bp-val"><span id="b-buf-soll">--</span> deg C / <span id="b-buf-fill">--</span>%</span></div>
+      </div>
+    </div>
+
+    <!-- TWW -->
+    <div class="bp">
+      <div class="bp-title"><span class="bp-icon">&#128167;</span> Trinkwarmwasser</div>
+      <div class="bp-rows">
+        <div class="bp-row"><span class="bp-label">Speicher oben</span><span class="bp-val" id="b-tww-t">--<span class="bp-unit"> deg C</span></span></div>
+        <div class="bp-row"><span class="bp-label">Speicher unten</span><span class="bp-val" id="b-tww-b">--<span class="bp-unit"> deg C</span></span></div>
+        <div class="bp-row"><span class="bp-label">Vorlauf</span><span class="bp-val" id="b-tww-vl">--<span class="bp-unit"> deg C</span></span></div>
+        <div class="bp-row"><span class="bp-label">Fuellstand</span><span class="bp-val" id="b-tww-fill">--<span class="bp-unit"> %</span></span></div>
+        <div class="bp-separator"></div>
+        <div class="bp-row">
+          <span class="bp-label">Soll-Temperatur</span>
+          <span class="bp-val" id="b-tww-soll-ro">--<span class="bp-unit"> deg C</span></span>
+          <span class="bp-edit" data-hr="3" data-step="1" id="be-tww-soll"></span>
+        </div>
+        <div class="bp-row">
+          <span class="bp-label">Ext. Anforderung</span>
+          <span class="bp-val" id="b-tww-req-ro">--</span>
+          <span class="bp-edit" data-hr="0" data-enum="0:AUS,1:EIN" id="be-tww-req"></span>
+        </div>
+      </div>
+      <div class="bp-status" id="b-tww-st"></div>
+    </div>
+
+    <!-- HK1 -->
+    <div class="bp">
+      <div class="bp-title"><span class="bp-icon">&#9728;</span> Heizkreis 1</div>
+      <div class="bp-rows">
+        <div class="bp-row"><span class="bp-label">VL-Ist / Soll</span><span class="bp-val"><span id="b-hk1-ist">--</span> / <span id="b-hk1-soll">--</span><span class="bp-unit"> deg C</span></span></div>
+        <div class="bp-row"><span class="bp-label">Mischer</span><span class="bp-val" id="b-hk1-mix">--<span class="bp-unit"> %</span></span></div>
+        <div class="bp-separator"></div>
+        <div class="bp-row">
+          <span class="bp-label">Ext. Soll Heizen</span>
+          <span class="bp-val" id="b-hk1-ext-ro">--<span class="bp-unit"> deg C</span></span>
+          <span class="bp-edit" data-hr="37" data-step="1" id="be-hk1-temp"></span>
+        </div>
+        <div class="bp-row">
+          <span class="bp-label">Ext. Heizen</span>
+          <span class="bp-val" id="b-hk1-req-ro">--</span>
+          <span class="bp-edit" data-hr="36" data-enum="0:AUS,1:EIN" id="be-hk1-req"></span>
+        </div>
+      </div>
+      <div class="bp-status" id="b-hk1-st"></div>
+    </div>
+
+    <!-- HK2 -->
+    <div class="bp">
+      <div class="bp-title"><span class="bp-icon">&#9728;</span> Heizkreis 2</div>
+      <div class="bp-rows">
+        <div class="bp-row"><span class="bp-label">VL-Ist / Soll</span><span class="bp-val"><span id="b-hk2-ist">--</span> / <span id="b-hk2-soll">--</span><span class="bp-unit"> deg C</span></span></div>
+        <div class="bp-row"><span class="bp-label">Mischer</span><span class="bp-val" id="b-hk2-mix">--<span class="bp-unit"> %</span></span></div>
+        <div class="bp-separator"></div>
+        <div class="bp-row">
+          <span class="bp-label">Ext. Soll Heizen</span>
+          <span class="bp-val" id="b-hk2-ext-ro">--<span class="bp-unit"> deg C</span></span>
+          <span class="bp-edit" data-hr="41" data-step="1" id="be-hk2-temp"></span>
+        </div>
+        <div class="bp-row">
+          <span class="bp-label">Ext. Heizen</span>
+          <span class="bp-val" id="b-hk2-req-ro">--</span>
+          <span class="bp-edit" data-hr="40" data-enum="0:AUS,1:EIN" id="be-hk2-req"></span>
+        </div>
+      </div>
+      <div class="bp-status" id="b-hk2-st"></div>
+    </div>
+
+    <!-- HK3 -->
+    <div class="bp">
+      <div class="bp-title"><span class="bp-icon">&#9728;</span> Heizkreis 3</div>
+      <div class="bp-rows">
+        <div class="bp-row"><span class="bp-label">VL-Ist / Soll</span><span class="bp-val"><span id="b-hk3-ist">--</span> / <span id="b-hk3-soll">--</span><span class="bp-unit"> deg C</span></span></div>
+        <div class="bp-row"><span class="bp-label">Mischer</span><span class="bp-val" id="b-hk3-mix">--<span class="bp-unit"> %</span></span></div>
+        <div class="bp-separator"></div>
+        <div class="bp-row">
+          <span class="bp-label">Ext. Soll Heizen</span>
+          <span class="bp-val" id="b-hk3-ext-ro">--<span class="bp-unit"> deg C</span></span>
+          <span class="bp-edit" data-hr="45" data-step="1" id="be-hk3-temp"></span>
+        </div>
+        <div class="bp-row">
+          <span class="bp-label">Ext. Heizen</span>
+          <span class="bp-val" id="b-hk3-req-ro">--</span>
+          <span class="bp-edit" data-hr="44" data-enum="0:AUS,1:EIN" id="be-hk3-req"></span>
+        </div>
+      </div>
+      <div class="bp-status" id="b-hk3-st"></div>
+    </div>
+  </div>
+</div>
+</div><!-- /tab-beta -->
+
 <div id="tab-alle-daten" class="tab-pane">
   <div class="data-filter">
     <input type="text" id="data-search" placeholder="Suchen (Name, Adresse, Gruppe...)" autocomplete="off">
@@ -1405,6 +1614,9 @@ async function tick(){
     // Alle Daten Tabelle
     updateDataTable(v);
 
+    // Beta dashboard
+    betaUpdate(v,hrData);
+
     // Raw dump
     const rawEl=document.getElementById("raw");
     if(rawEl.parentElement.open){
@@ -1677,6 +1889,149 @@ function updateDataTable(values){
 
 document.getElementById("data-search").addEventListener("input",()=>{
   if(lastDataValues) updateDataTable(lastDataValues);
+});
+
+// ============================================================
+// Beta Dashboard
+// ============================================================
+let betaUnlocked=false;
+
+// Init edit controls: build input/select + arrows into each bp-edit span
+function betaInitEdits(){
+  document.querySelectorAll("#tab-beta .bp-edit").forEach(el=>{
+    const hr=parseInt(el.dataset.hr);
+    const enumStr=el.dataset.enum||"";
+    const step=parseFloat(el.dataset.step||"1");
+    if(enumStr){
+      // Dropdown
+      let html='<select class="bp-sel" data-hr="'+hr+'">';
+      enumStr.split(",").forEach(p=>{const[k,v]=p.split(":");html+='<option value="'+k+'">'+v+'</option>';});
+      html+='</select>';
+      html+='<button class="bp-send" onclick="betaWrite('+hr+',this)">OK</button>';
+      el.innerHTML=html;
+    } else {
+      // Number with arrows
+      el.innerHTML='<button class="bp-arr" onclick="betaAdj('+hr+',-'+step+')">&#9660;</button>'+
+        '<input type="number" class="bp-in" data-hr="'+hr+'" step="'+step+'" value="0">'+
+        '<button class="bp-arr" onclick="betaAdj('+hr+','+step+')">&#9650;</button>'+
+        '<button class="bp-send" onclick="betaWrite('+hr+',this)">OK</button>';
+    }
+  });
+}
+
+function betaAdj(hr,delta){
+  const inp=document.querySelector('.bp-in[data-hr="'+hr+'"]');
+  if(!inp) return;
+  let v=parseFloat(inp.value)||0;
+  inp.value=Math.round((v+delta)*10)/10;
+}
+
+async function betaWrite(hr,btn){
+  const edit=btn.closest(".bp-edit");
+  const sel=edit.querySelector("select");
+  const inp=edit.querySelector("input");
+  const value=sel?parseFloat(sel.value):parseFloat(inp.value);
+  if(isNaN(value)) return;
+  const panel=btn.closest(".bp");
+  const st=panel.querySelector(".bp-status");
+  if(st) st.innerHTML='<span class="c-pending">...</span>';
+  try{
+    const r=await fetch("/api/write",{method:"POST",headers:{"Content-Type":"application/json"},
+                                       body:JSON.stringify({addr:hr,value:value})});
+    const d=await r.json();
+    if(st){
+      if(d.ok&&d.verified) st.innerHTML='<span class="c-ok">&#10003;</span>';
+      else if(d.ok) st.innerHTML='<span class="c-err">&#10007;</span>';
+      else st.innerHTML='<span class="c-err">!'+( d.error||"")+'</span>';
+      setTimeout(()=>{st.innerHTML="";},4000);
+    }
+    setTimeout(()=>{loadHoldings();loadChangelog();},500);
+  }catch(e){if(st) st.innerHTML='<span class="c-err">'+e+'</span>';}
+}
+
+document.getElementById("beta-lock-btn").addEventListener("click",()=>{
+  betaUnlocked=!betaUnlocked;
+  const btn=document.getElementById("beta-lock-btn");
+  const hint=document.getElementById("beta-lock-hint");
+  btn.classList.toggle("unlocked",betaUnlocked);
+  btn.textContent=betaUnlocked?"Steuerung sperren":"Steuerung freigeben";
+  hint.textContent=betaUnlocked?"Sollwerte koennen jetzt geaendert werden":"Klicken um Sollwerte editierbar zu machen";
+  document.querySelectorAll("#tab-beta .bp-edit").forEach(el=>{
+    el.classList.toggle("active",betaUnlocked);
+  });
+  if(betaUnlocked) loadHoldings();
+});
+
+// Update beta dashboard values from tick data
+function betaUpdate(v,hr){
+  const g=k=>v[k]?v[k].value:null;
+  const s=(id,val,d)=>{const el=document.getElementById(id);if(!el)return;
+    if(val===null||val===undefined){el.textContent="--";return;}
+    el.textContent=typeof val==="number"?(d!==undefined?val.toFixed(d):(Number.isInteger(val)?val:val.toFixed(1))):val;
+    if(typeof val==="number"&&el.closest(".bp-val")){
+      const u=(v[Object.keys(v).find(k=>v[k]&&v[k].value===val)]||{}).unit||"";
+      if(u.includes("C")||u.includes("°")) el.style.color=tempColor(val);
+    }};
+  // System
+  s("b-outdoor",g("t_outdoor"),1);
+  const sm=g("system_mode"),pm=g("plant_mode");
+  const SML={1:"Standby",2:"Heizen",3:"Kuehlen",4:"TWW",5:"Heizen+TWW",6:"Kuehlen+TWW",7:"H+K",8:"H+K+TWW",9:"Aus"};
+  const PML={1:"Aus",2:"Frostschutz",3:"Automatik"};
+  s("b-sys-mode",(PML[pm]||"--")+" / "+(SML[sm]||"--"));
+  s("b-vl",g("t_flow_main"),1); s("b-rl",g("t_return_main"),1);
+  s("b-vl-soll-ro",g("t_flow_soll"),0);
+  // WP1
+  const WPM={0:"Aus",1:"Standby",2:"CH Anlauf",3:"CH",4:"CH Nachl.",5:"TWW Anl.",6:"TWW",7:"TWW Nachl.",8:"Abtauen",9:"EVU-Sp.",10:"Bereit",11:"CH Leist.",12:"TWW Leist.",13:"Kuehlen"};
+  s("b-wp-mode",WPM[g("wp1_op_mode")]||"--");
+  s("b-wp-pwr",g("wp1_power_soll"),0); s("b-wp-vl",g("wp1_flow_temp"),1); s("b-wp-rl",g("wp1_return_temp"),1);
+  s("b-wp-press",g("wp1_pressure"),2); s("b-wp-pump",g("wp1_pump_soll"),0); s("b-wp-mix",g("wp1_mixer"),0);
+  // Puffer
+  const BM={1:"Standby",2:"Heizen",3:"Kuehlen",4:"Frostsch.",5:"Abtauber."};
+  s("b-buf-mode",BM[g("buf_op_mode")]||"--");
+  s("b-buf-t",g("buf_top"),1); s("b-buf-tm",g("buf_top_mid"),1);
+  s("b-buf-bm",g("buf_low_mid"),1); s("b-buf-b",g("buf_bottom"),1);
+  s("b-buf-soll",g("buf_temp_soll"),0); s("b-buf-fill",g("buf_fill"),0);
+  // TWW
+  s("b-tww-t",g("dhw_temp_top"),1); s("b-tww-b",g("dhw_temp_bottom"),1);
+  s("b-tww-vl",g("dhw_flow_temp"),1); s("b-tww-fill",g("dhw_fill"),0);
+  s("b-tww-soll-ro",g("dhw_temp_soll"),0);
+  // HK1-3
+  s("b-hk1-ist",g("hk1_ist"),1); s("b-hk1-soll",g("hk1_soll"),0); s("b-hk1-mix",g("hk1_mix"),0);
+  s("b-hk2-ist",g("hk2_ist"),1); s("b-hk2-soll",g("hk2_soll"),0); s("b-hk2-mix",g("hk2_mix"),0);
+  s("b-hk3-ist",g("hk3_ist"),1); s("b-hk3-soll",g("hk3_soll"),0); s("b-hk3-mix",g("hk3_mix"),0);
+
+  // Update HR read-only values + sync edit inputs
+  if(hr&&hr.values){
+    const h=hr.values;
+    const hv=(k)=>h[k]?h[k].value:null;
+    const he=(k)=>{const r=h[k];return r&&r.enum?r.enum[String(Math.round(r.value))]||r.value:hv(k);};
+    s("b-sg-ro",he("sg_ready_req"));
+    s("b-wp-extmode-ro",he("wp1_ext_mode")); s("b-wp-extpwr-ro",hv("wp1_ext_power"),0); s("b-wp-exttemp-ro",hv("wp1_ext_temp"),0);
+    s("b-tww-req-ro",he("dhw_ext_request"));
+    s("b-hk1-ext-ro",hv("hk1_ext_heat_temp"),0); s("b-hk1-req-ro",he("hk1_ext_heat_req"));
+    s("b-hk2-ext-ro",hv("hk2_ext_heat_temp"),0); s("b-hk2-req-ro",he("hk2_ext_heat_req"));
+    s("b-hk3-ext-ro",hv("hk3_ext_heat_temp"),0); s("b-hk3-req-ro",he("hk3_ext_heat_req"));
+    // Sync input values with current HR values
+    document.querySelectorAll("#tab-beta .bp-in").forEach(inp=>{
+      const addr=parseInt(inp.dataset.hr);
+      const reg=Object.values(h).find(r=>r.addr===addr);
+      if(reg&&!inp.matches(":focus")) inp.value=reg.value;
+    });
+    document.querySelectorAll("#tab-beta .bp-sel").forEach(sel=>{
+      const addr=parseInt(sel.dataset.hr);
+      const reg=Object.values(h).find(r=>r.addr===addr);
+      if(reg) sel.value=Math.round(reg.value);
+    });
+  }
+}
+
+betaInitEdits();
+
+// Hook into tab switch to load HR data
+document.querySelectorAll(".tab-btn").forEach(btn=>{
+  if(btn.dataset.tab==="beta"){
+    btn.addEventListener("click",()=>{loadHoldings();});
+  }
 });
 
 // ============================================================
