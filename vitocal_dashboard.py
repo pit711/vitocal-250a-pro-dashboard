@@ -164,32 +164,32 @@ HOLDING_REGS = [
     # --- System / Anlage ---
     (1,  "ext_heating_req",   "Ext. Anforderung Heizen",    "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "system"),
     (2,  "ext_cooling_req",   "Ext. Anforderung Kuehlen",   "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "system"),
-    (4,  "ext_heating_temp",  "Ext. VL-Soll Heizen",        "°C",10, 0, 100, None,                                           "system"),
-    (5,  "ext_cooling_temp",  "Ext. VL-Soll Kuehlen",       "°C",10, 0, 100, None,                                           "system"),
+    (4,  "ext_heating_temp",  "Ext. VL-Soll Heizen",        "°C", 1, 0, 100, None,                                           "system"),
+    (5,  "ext_cooling_temp",  "Ext. VL-Soll Kuehlen",       "°C", 1, 0, 100, None,                                           "system"),
     (7,  "sg_ready_req",      "SG Ready Vorgabe",           "",   1, 0, 3,   {0:"EVU-Sperre",1:"Normal",2:"Erhoet",3:"Max"}, "system"),
-    (8,  "ext_outside_temp",  "Ext. Aussentemperatur",       "°C",10,-100,100,None,                                           "system"),
+    (8,  "ext_outside_temp",  "Ext. Aussentemperatur",       "°C", 1,-100,100,None,                                           "system"),
     # --- TWW ---
     (0,  "dhw_ext_request",   "TWW Ext. Anforderung",       "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "tww"),
-    (3,  "dhw_ext_temp_soll", "Ext. TWW-Soll",              "°C",10, 0, 100, None,                                           "tww"),
+    (3,  "dhw_ext_temp_soll", "Ext. TWW-Soll",              "°C", 1, 0, 100, None,                                           "tww"),
     # --- WP1 Fremdsteuerung ---
     (10, "wp1_ext_mode",      "WP1 Ext. Betriebsart",       "",   1, 0, 2,   {0:"Standby",1:"Heizen",2:"Kuehlen"},           "wp1"),
     (11, "wp1_ext_ctrl",      "WP1 Regelungsmethode",        "",   1, 0, 1,   {0:"Leistung",1:"Temperatur"},                  "wp1"),
     (12, "wp1_ext_power",     "WP1 Ext. Leistungs-Soll",    "%",  1, 0, 100, None,                                           "wp1"),
-    (13, "wp1_ext_temp",      "WP1 Ext. VL-Soll",           "°C",10, 0, 100, None,                                           "wp1"),
+    (13, "wp1_ext_temp",      "WP1 Ext. VL-Soll",           "°C", 1, 0, 100, None,                                           "wp1"),
     (14, "wp1_block_defrost", "WP1 Abtau Sperre",           "",   1, 0, 1,   {0:"Freigegeben",1:"Gesperrt"},                 "wp1"),
     # --- HK1 ---
     (36, "hk1_ext_heat_req",  "HK1 Ext. Heizen",            "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "hk1"),
-    (37, "hk1_ext_heat_temp", "HK1 Ext. Soll Heizen",       "°C",10, 0, 100, None,                                           "hk1"),
+    (37, "hk1_ext_heat_temp", "HK1 Ext. Soll Heizen",       "°C", 1, 0, 100, None,                                           "hk1"),
     (38, "hk1_ext_cool_req",  "HK1 Ext. Kuehlen",           "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "hk1"),
-    (39, "hk1_ext_cool_temp", "HK1 Ext. Soll Kuehlen",      "°C",10, 0, 100, None,                                           "hk1"),
+    (39, "hk1_ext_cool_temp", "HK1 Ext. Soll Kuehlen",      "°C", 1, 0, 100, None,                                           "hk1"),
     # --- HK2 ---
     (40, "hk2_ext_heat_req",  "HK2 Ext. Heizen",            "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "hk2"),
-    (41, "hk2_ext_heat_temp", "HK2 Ext. Soll Heizen",       "°C",10, 0, 100, None,                                           "hk2"),
+    (41, "hk2_ext_heat_temp", "HK2 Ext. Soll Heizen",       "°C", 1, 0, 100, None,                                           "hk2"),
     (42, "hk2_ext_cool_req",  "HK2 Ext. Kuehlen",           "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "hk2"),
-    (43, "hk2_ext_cool_temp", "HK2 Ext. Soll Kuehlen",      "°C",10, 0, 100, None,                                           "hk2"),
+    (43, "hk2_ext_cool_temp", "HK2 Ext. Soll Kuehlen",      "°C", 1, 0, 100, None,                                           "hk2"),
     # --- HK3 ---
     (44, "hk3_ext_heat_req",  "HK3 Ext. Heizen",            "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "hk3"),
-    (45, "hk3_ext_heat_temp", "HK3 Ext. Soll Heizen",       "°C",10, 0, 100, None,                                           "hk3"),
+    (45, "hk3_ext_heat_temp", "HK3 Ext. Soll Heizen",       "°C", 1, 0, 100, None,                                           "hk3"),
 ]
 
 # Lookup by addr and key for quick access
