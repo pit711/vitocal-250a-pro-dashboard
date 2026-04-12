@@ -13,21 +13,25 @@ Register-Mapping basiert auf der **offiziellen Viessmann Modbus-Parameterliste**
 ### Features
 
 - **Live-Anlagenschema** -- SVG mit Waermepumpe (Verdichter-Hz, Betriebszustand, Leistung, Druck), Pufferspeicher (4 Schichttemps + Soll + Fuellstand), 3 Heizkreise (Ist/Soll/Mischer) und Frischwasserstation (TWW Speichertemps, Soll, Fuellstand, Ladepumpe)
-- **Dynamische Farben** -- Temperaturwerte faerben sich automatisch (blau → rot), Druck gruen/gelb/rot
-- **80 Modbus-Register** -- Temperaturen, Sollwerte, Druecke, Verdichter-Frequenz, Volumenstrom, Betriebszustaende, Mischer, Pumpen, Energiezaehler, Betriebsstunden
+- **Dynamische Farben** -- Temperaturwerte faerben sich automatisch (blau bis rot), Druck gruen/gelb/rot
+- **80 Modbus Input-Register** -- Temperaturen, Sollwerte, Druecke, Verdichter-Frequenz, Volumenstrom, Betriebszustaende, Mischer, Pumpen, Energiezaehler, Betriebsstunden
+- **23 Holding-Register mit Schreibzugriff** -- Externe Anforderungen, Sollwerte, SG Ready, WP-Steuerung, Heizkreis-Vorgaben
 - **Tab "Alle Daten"** -- Tabelle aller Register mit Suche/Filter, gruppiert nach Kategorie
+- **Tab "Steuerung"** -- Grafisches UI zum Schreiben von Holding-Registern mit Dropdowns, Zahleneingabe, automatischer Verifikation (Ruecklesen) und Aenderungslog
 - **10 Chart-Presets** -- Temperaturen, Puffer, Heizkreise, Warmwasser, WP1-Temperaturen, Verdichter, Druck/Volumen, Mischer, Pumpen/Leistung, Fuellstand
-- **SQLite-Logging** -- Alle Messwerte automatisch in lokaler Datenbank mit Tagesverlauf-Charts und Kalender-Navigation
+- **SQLite-Logging** -- Alle Messwerte + Aenderungslog automatisch in lokaler Datenbank mit Tagesverlauf-Charts und Kalender-Navigation
+- **Windows .exe** -- Standalone-Version ohne Python-Installation (PyInstaller), siehe [Releases](https://github.com/pit711/vitocal-250a-pro-dashboard/releases)
 - **Mobilfreundlich** -- Responsive Design fuer Smartphone, Tablet und Desktop
 - **Konfigurierbar** -- IP-Adresse ueber UI, CLI oder config.json; Setup-Screen beim ersten Start
 - **Zero Dependencies** -- Nur `pymodbus` als Python-Abhaengigkeit, kein Framework, kein Build-Schritt
 
 ### Voraussetzungen
 
-- Python 3.10+
+- Python 3.10+ (oder die .exe aus den Releases)
 - `pymodbus` (3.10+)
 - Netzwerkzugang zur Waermepumpe (Modbus/TCP, Port 502)
 - Modbus/TCP muss am Bedienteil der WP aktiviert sein: Hauptmenue > Einstellungen > Netzwerk > Erweiterung Gebaeudeleit.
+- Fuer Schreibzugriff (Tab "Steuerung"): **Freigabe externe Anforderung** muss aktiv sein
 
 ### Installation
 
@@ -36,6 +40,8 @@ git clone https://github.com/pit711/vitocal-250a-pro-dashboard.git
 cd vitocal-250a-pro-dashboard
 pip install -r requirements.txt
 ```
+
+Oder: `vitocal-dashboard.exe` aus den [Releases](https://github.com/pit711/vitocal-250a-pro-dashboard/releases) herunterladen -- kein Python noetig.
 
 ### Starten
 
@@ -54,53 +60,71 @@ Beim ersten Start ohne `--host` erscheint ein Setup-Bildschirm zur IP-Eingabe. D
 | `--host` | CLI | IP-Adresse der Waermepumpe |
 | `--listen` | CLI | Listen-Adresse (Standard: `0.0.0.0:8088`) |
 
+### Tabs
+
+| Tab | Beschreibung |
+|-----|-------------|
+| **Dashboard** | Live-Anlagenschema mit allen Temperaturen, Druecken, Betriebszustaenden und Tagesverlauf-Charts |
+| **Alle Daten** | Tabelle aller 80 Input-Register mit Suche, gruppiert nach Kategorie |
+| **Steuerung** | Schreibzugriff auf 23 Holding-Register (Sollwerte, Anforderungen, SG Ready) mit Verifikation und Aenderungslog |
+
 ### API-Endpunkte
 
 | Endpunkt | Beschreibung |
 |----------|-------------|
 | `GET /` | HTML-Dashboard |
-| `GET /api/values` | Aktuelle Modbus-Werte (JSON) |
+| `GET /api/values` | Aktuelle Modbus Input-Register (JSON) |
+| `GET /api/holdings` | Aktuelle Holding-Register (JSON) |
+| `POST /api/write` | Holding-Register schreiben (`{"addr":10,"value":1}`) |
+| `GET /api/changelog` | Aenderungsprotokoll der Schreibvorgaenge |
 | `GET /api/config` | Konfiguration lesen |
 | `POST /api/config` | Konfiguration schreiben |
 | `GET /api/history?date=2026-04-12&keys=t_flow_main,buf_top` | Historische Tageswerte |
 | `GET /api/history/days` | Liste verfuegbarer Tage |
 
-### Registermap (Auszug)
+### Registermap
 
-Basierend auf der offiziellen Viessmann Modbus-Parameterliste. Vollstaendige Map siehe Tab "Alle Daten" im Dashboard.
+Basierend auf der offiziellen Viessmann Modbus-Parameterliste. Vollstaendige Liste: [docs/Modbus-Parameterliste.md](docs/Modbus-Parameterliste.md)
+
+#### Input Register (Lesen, FC04) -- Auszug
 
 | Register | Parameter | Einheit | Faktor |
 |----------|-----------|---------|--------|
 | IR[0] | Betriebsprogramm (Aus/Frostschutz/Automatik) | Enum | 1 |
 | IR[1] | Betriebsart (Standby/Heizen/Kuehlen/TWW/...) | Enum | 1 |
-| IR[2] | SG Ready (EVU-Sperre/Normal/Erhoet/Max) | Enum | 1 |
 | IR[3] | Aussentemperatur | deg C | /10 |
 | IR[11-12] | Anlagenvorlauf / -ruecklauf | deg C | /10 |
 | IR[13] | Anlagenvorlauf-Soll | deg C | 1 |
-| IR[21] | TWW Temperatur-Soll | deg C | 1 |
-| IR[23-24] | TWW Speicher oben / unten | deg C | /10 |
 | IR[31-34] | Puffer Schichtung (4 Sensoren) | deg C | /10 |
-| IR[35] | Puffer Fuellstand | % | 1 |
-| IR[51-53] | HK1 Ist/Soll/Mischer | deg C / % | /10, 1, 1 |
-| IR[56-58] | HK2 Ist/Soll/Mischer | deg C / % | /10, 1, 1 |
-| IR[61-63] | HK3 Ist/Soll/Mischer | deg C / % | /10, 1, 1 |
-| IR[81] | WP1 Betriebsstunden | h | 1 |
-| IR[82] | WP1 Starts | - | 1 |
 | IR[84-86] | WP1 VL / RL Sek. / RL Hydraulikmodul | deg C | /10 |
 | IR[87] | WP1 Wasserdruck | bar | /10 |
 | IR[90] | WP1 Volumenstrom | m3/h | /10 |
 | IR[92] | WP1 Verdichter Frequenz | Hz | 1 |
-| IR[237-255] | Energiezaehler (Strom/Waerme Heizen/WW) | kWh | DWORD |
+| IR[237-255] | Energiezaehler (Strom/Waerme) | kWh | DWORD |
 
-**Hinweis:** Sollwert-Register liefern ganzzahlige Grad (Faktor 1), obwohl die offizielle Doku Faktor 10 angibt. Die Ist-Werte haben korrekt Faktor 10.
+#### Holding Register (Schreiben, FC06) -- Auszug
+
+| Register | Parameter | Werte |
+|----------|-----------|-------|
+| HR[0] | TWW Ext. Anforderung | 0=AUS / 1=EIN |
+| HR[1] | Ext. Anforderung Heizen | 0=AUS / 1=EIN |
+| HR[4] | Ext. VL-Soll Heizen | 0-100 deg C (x10) |
+| HR[7] | SG Ready Vorgabe | 0=EVU-Sperre / 1=Normal / 2=Erhoet / 3=Max |
+| HR[10] | WP1 Ext. Betriebsart | 0=Standby / 1=Heizen / 2=Kuehlen |
+| HR[12] | WP1 Ext. Leistungs-Soll | 0-100% |
+| HR[13] | WP1 Ext. VL-Soll | 0-100 deg C (x10) |
+| HR[36-45] | HK1-3 Ext. Heizen/Kuehlen Anforderung + Soll | EIN/AUS, deg C |
+
+**Hinweis:** Sollwert-Register liefern beim Lesen ganzzahlige Grad (Faktor 1), obwohl die offizielle Doku Faktor 10 angibt. Beim Schreiben wird Faktor 10 verwendet (Wert x10 senden).
 
 ### Projektstruktur
 
 ```
 vitocal_dashboard.py   # Hauptanwendung (Modbus-Poller + HTTP-Server + HTML/JS/CSS)
-history_db.py          # SQLite-Datenbank fuer historische Werte
+history_db.py          # SQLite-Datenbank fuer historische Werte + Aenderungslog
 config.json            # Lokale Konfiguration (wird automatisch erstellt)
 vitocal_history.db     # SQLite-Datenbank (wird automatisch erstellt)
+docs/                  # Vollstaendige Modbus-Parameterliste
 ```
 
 ### Kompatibilitaet
@@ -109,7 +133,7 @@ Getestet mit:
 - Viessmann Vitocal 250-A Pro mit Siemens Climatix Controller
 - Modbus-Server ignoriert Slave-ID -- alle IDs 0-247 liefern gleiche Daten
 - Scan-Bereich: IR[0..142] + IR[237..256] in 3 Bloecken (max 125 Register/Request)
-- Max 125 Register pro FC04-Anfrage (Modbus-Spezifikation)
+- Holding Register: HR[0..45] (23 definierte Register)
 
 Andere Vitocal-Modelle mit Climatix-Steuerung koennten kompatibel sein, die Register-Belegung kann aber abweichen.
 
@@ -129,20 +153,24 @@ Register mapping based on the **official Viessmann Modbus parameter list** (Vito
 
 - **Live system schematic** -- SVG with heat pump (compressor Hz, operating state, power, pressure), buffer tank (4 stratification temps + setpoint + fill level), 3 heating circuits (actual/setpoint/mixer), and freshwater station (DHW storage temps, setpoint, fill level, loading pump)
 - **Dynamic colors** -- Temperatures auto-colored (blue to red), pressure green/yellow/red
-- **80 Modbus registers** -- Temperatures, setpoints, pressures, compressor frequency, volume flow, operating states, mixers, pumps, energy counters, operating hours
-- **"All Data" tab** -- Searchable table of all registers, grouped by category
+- **80 Modbus input registers** -- Temperatures, setpoints, pressures, compressor frequency, volume flow, operating states, mixers, pumps, energy counters, operating hours
+- **23 holding registers with write access** -- External requests, setpoints, SG Ready, heat pump control, heating circuit overrides
+- **"All Data" tab** -- Searchable table of all registers grouped by category
+- **"Control" tab** -- Graphical UI for writing holding registers with dropdowns, number inputs, automatic verification (read-back), and change log
 - **10 chart presets** -- Temperatures, buffer, heating circuits, DHW, HP1 temps, compressor, pressure/flow, mixers, pumps/power, fill levels
-- **SQLite logging** -- All values auto-stored in local database with daily trend charts and calendar navigation
+- **SQLite logging** -- All values + change log auto-stored in local database with daily trend charts and calendar navigation
+- **Windows .exe** -- Standalone version without Python installation (PyInstaller), see [Releases](https://github.com/pit711/vitocal-250a-pro-dashboard/releases)
 - **Mobile-friendly** -- Responsive design for phone, tablet, and desktop
 - **Configurable** -- IP via UI, CLI, or config.json; setup screen on first launch
 - **Zero dependencies** -- Only `pymodbus` as Python dependency, no framework, no build step
 
 ### Requirements
 
-- Python 3.10+
+- Python 3.10+ (or the .exe from Releases)
 - `pymodbus` (3.10+)
 - Network access to the heat pump (Modbus/TCP, port 502)
 - Modbus/TCP must be enabled on the heat pump: Main menu > Settings > Network > Building management extension
+- For write access ("Control" tab): **External request authorization** must be active
 
 ### Installation
 
@@ -151,6 +179,8 @@ git clone https://github.com/pit711/vitocal-250a-pro-dashboard.git
 cd vitocal-250a-pro-dashboard
 pip install -r requirements.txt
 ```
+
+Or: download `vitocal-dashboard.exe` from [Releases](https://github.com/pit711/vitocal-250a-pro-dashboard/releases) -- no Python needed.
 
 ### Usage
 
@@ -167,31 +197,20 @@ On first start without `--host`, a setup screen appears for IP entry. The IP can
 | Endpoint | Description |
 |----------|------------|
 | `GET /` | HTML dashboard |
-| `GET /api/values` | Current Modbus values (JSON) |
+| `GET /api/values` | Current Modbus input register values (JSON) |
+| `GET /api/holdings` | Current holding register values (JSON) |
+| `POST /api/write` | Write holding register (`{"addr":10,"value":1}`) |
+| `GET /api/changelog` | Write operation change log |
 | `GET /api/config` | Read configuration |
 | `POST /api/config` | Write configuration |
 | `GET /api/history?date=2026-04-12&keys=t_flow_main,buf_top` | Historical daily values |
 | `GET /api/history/days` | List of available days |
 
-### Register Map (excerpt)
+### Register Map
 
-Based on the official Viessmann Modbus parameter list. Full map available in the "All Data" tab.
+Based on the official Viessmann Modbus parameter list. Full list: [docs/Modbus-Parameterliste.md](docs/Modbus-Parameterliste.md)
 
-| Register | Parameter | Unit | Factor |
-|----------|-----------|------|--------|
-| IR[0] | Operating program (Off/Frost protection/Auto) | Enum | 1 |
-| IR[1] | Operating mode (Standby/Heating/Cooling/DHW/...) | Enum | 1 |
-| IR[3] | Outdoor temperature | deg C | /10 |
-| IR[11-12] | System flow / return temperature | deg C | /10 |
-| IR[13] | System flow setpoint | deg C | 1 |
-| IR[31-34] | Buffer stratification (4 sensors) | deg C | /10 |
-| IR[84-86] | HP1 flow / return sec. / return hydraulic module | deg C | /10 |
-| IR[87] | HP1 water pressure | bar | /10 |
-| IR[90] | HP1 volume flow | m3/h | /10 |
-| IR[92] | HP1 compressor frequency | Hz | 1 |
-| IR[237-255] | Energy counters (electricity/heat, heating/DHW) | kWh | DWORD |
-
-**Note:** Setpoint registers deliver whole degrees (factor 1), despite the official docs stating factor 10. Actual values correctly use factor 10.
+**Note:** Setpoint registers deliver whole degrees (factor 1) when reading, despite the official docs stating factor 10. Writing uses factor 10 (send value x10).
 
 ### Compatibility
 
@@ -199,6 +218,7 @@ Tested with:
 - Viessmann Vitocal 250-A Pro with Siemens Climatix controller
 - Modbus server ignores slave ID -- all IDs 0-247 return the same data
 - Scan range: IR[0..142] + IR[237..256] in 3 blocks (max 125 registers/request)
+- Holding registers: HR[0..45] (23 defined registers)
 
 Other Vitocal models with Climatix controllers may be compatible, but register layout could differ.
 
