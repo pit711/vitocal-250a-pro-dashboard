@@ -6,49 +6,46 @@
 
 ## Deutsch
 
-Lokales Echtzeit-Dashboard fuer die **Viessmann Vitocal 250-A Pro** Waermepumpe mit Siemens Climatix-Steuerung.
+Lokales Echtzeit-Dashboard fuer die **Viessmann Vitocal 250-A Pro** Waermepumpe mit Siemens Climatix-Steuerung. Rein lokaler Betrieb per **Modbus/TCP** -- keine Cloud, keine externen Abhaengigkeiten.
 
-Liest live Daten per **Modbus/TCP** direkt aus der Waermepumpe und optional per **Siemens Climatix IC Cloud API** (Kaeltekreis-Daten) und stellt alles auf einem interaktiven Web-Dashboard dar.
+Register-Mapping basiert auf der **offiziellen Viessmann Modbus-Parameterliste** (Vitocontrol 250-A Pro, 07/2025).
 
 ### Features
 
-- **Live-Anlagenschema** -- SVG-Darstellung mit Waermepumpe, Pufferspeicher, 3 Heizkreisen und Frischwasserstation
-- **Dynamische Farben** -- Temperaturwerte faerben sich automatisch (blau = kalt, rot = heiss)
-- **Modbus/TCP** -- Direkte Abfrage der Climatix Input-Register (Temperaturen, Druecke, Puffer-Schichtung, Heizkreise, Verdichter-Zaehler)
-- **Climatix IC Cloud** -- Optionaler Zugriff auf den kompletten Kaeltekreis (Hochdruck, Niederdruck, Heissgas, Sauggas, EEV, Verdichterleistung, Luefter, Abtauzaehler, COP/JAZ)
-- **Tagesverlauf-Charts** -- Historische Daten mit Kalender-Navigation, 5 Preset-Ansichten (Temperaturen, Puffer, Heizkreise, Warmwasser, Druck)
-- **SQLite-Logging** -- Alle Messwerte werden automatisch in einer lokalen Datenbank gespeichert
-- **Mobilfreundlich** -- Responsive Design, funktioniert auf Smartphone, Tablet und Desktop
-- **Konfigurierbar** -- IP-Adresse ueber UI, CLI oder config.json einstellbar; Dashboard kann an Freunde mit gleicher WP weitergegeben werden
+- **Live-Anlagenschema** -- SVG mit Waermepumpe (Verdichter-Hz, Betriebszustand, Leistung, Druck), Pufferspeicher (4 Schichttemps + Soll + Fuellstand), 3 Heizkreise (Ist/Soll/Mischer) und Frischwasserstation (TWW Speichertemps, Soll, Fuellstand, Ladepumpe)
+- **Dynamische Farben** -- Temperaturwerte faerben sich automatisch (blau → rot), Druck gruen/gelb/rot
+- **80 Modbus-Register** -- Temperaturen, Sollwerte, Druecke, Verdichter-Frequenz, Volumenstrom, Betriebszustaende, Mischer, Pumpen, Energiezaehler, Betriebsstunden
+- **Tab "Alle Daten"** -- Tabelle aller Register mit Suche/Filter, gruppiert nach Kategorie
+- **10 Chart-Presets** -- Temperaturen, Puffer, Heizkreise, Warmwasser, WP1-Temperaturen, Verdichter, Druck/Volumen, Mischer, Pumpen/Leistung, Fuellstand
+- **SQLite-Logging** -- Alle Messwerte automatisch in lokaler Datenbank mit Tagesverlauf-Charts und Kalender-Navigation
+- **Mobilfreundlich** -- Responsive Design fuer Smartphone, Tablet und Desktop
+- **Konfigurierbar** -- IP-Adresse ueber UI, CLI oder config.json; Setup-Screen beim ersten Start
 - **Zero Dependencies** -- Nur `pymodbus` als Python-Abhaengigkeit, kein Framework, kein Build-Schritt
 
 ### Voraussetzungen
 
 - Python 3.10+
+- `pymodbus` (3.10+)
 - Netzwerkzugang zur Waermepumpe (Modbus/TCP, Port 502)
-- Optional: Climatix IC Cloud Token fuer Kaeltekreis-Daten
+- Modbus/TCP muss am Bedienteil der WP aktiviert sein: Hauptmenue > Einstellungen > Netzwerk > Erweiterung Gebaeudeleit.
 
 ### Installation
 
 ```bash
-git clone https://github.com/DEIN-USERNAME/vitocal-250a-dashboard.git
-cd vitocal-250a-dashboard
+git clone https://github.com/pit711/vitocal-250a-pro-dashboard.git
+cd vitocal-250a-pro-dashboard
 pip install -r requirements.txt
 ```
 
 ### Starten
 
 ```bash
-# Nur Modbus (ohne Cloud)
 python vitocal_dashboard.py --host 192.168.1.100
-
-# Mit Climatix Cloud (Kaeltekreis-Daten)
-CLIMATIX_TOKEN="<token>" CLIMATIX_PLANT_ID="<plant-id>" CLIMATIX_TENANT_ID="<tenant-id>" python vitocal_dashboard.py --host 192.168.1.100
 ```
 
 Dann im Browser oeffnen: **http://localhost:8088/**
 
-Beim ersten Start ohne `--host` wird ein Setup-Bildschirm angezeigt, auf dem die IP-Adresse eingegeben werden kann.
+Beim ersten Start ohne `--host` erscheint ein Setup-Bildschirm zur IP-Eingabe. Die IP kann jederzeit ueber das Zahnrad-Symbol im Dashboard geaendert werden.
 
 ### Konfiguration
 
@@ -56,22 +53,6 @@ Beim ersten Start ohne `--host` wird ein Setup-Bildschirm angezeigt, auf dem die
 |-----------|--------|-------------|
 | `--host` | CLI | IP-Adresse der Waermepumpe |
 | `--listen` | CLI | Listen-Adresse (Standard: `0.0.0.0:8088`) |
-| `CLIMATIX_TOKEN` | Env | Bearer-Token aus `localStorage._token` von climatixic.com |
-| `CLIMATIX_PLANT_ID` | Env / config.json | Plant-ID der Anlage |
-| `CLIMATIX_TENANT_ID` | Env / config.json | Tenant-ID des Kontos |
-
-Die IP-Adresse kann auch ueber das Zahnrad-Symbol im Dashboard geaendert werden und wird in `config.json` gespeichert.
-
-#### Climatix Cloud Token
-
-Das Token kommt aus der Browser-Session von https://www.climatixic.com:
-
-1. Einloggen auf climatixic.com
-2. Chrome DevTools oeffnen (F12)
-3. Application -> Local Storage -> `_token` kopieren
-4. Als Umgebungsvariable `CLIMATIX_TOKEN` setzen
-
-Das Token rotiert mit der Browser-Session und muss bei 401-Fehlern erneuert werden.
 
 ### API-Endpunkte
 
@@ -79,37 +60,44 @@ Das Token rotiert mit der Browser-Session und muss bei 401-Fehlern erneuert werd
 |----------|-------------|
 | `GET /` | HTML-Dashboard |
 | `GET /api/values` | Aktuelle Modbus-Werte (JSON) |
-| `GET /api/cloud` | Aktuelle Cloud-Werte (JSON) |
 | `GET /api/config` | Konfiguration lesen |
 | `POST /api/config` | Konfiguration schreiben |
 | `GET /api/history?date=2026-04-12&keys=t_flow_main,buf_top` | Historische Tageswerte |
 | `GET /api/history/days` | Liste verfuegbarer Tage |
 
-### Registermap
+### Registermap (Auszug)
 
-Die Modbus-Register wurden empirisch durch Abgleich mit der Climatix-Diagnose ermittelt:
+Basierend auf der offiziellen Viessmann Modbus-Parameterliste. Vollstaendige Map siehe Tab "Alle Daten" im Dashboard.
 
-| Register | Parameter | Einheit |
-|----------|-----------|---------|
-| IR[3] | Aussentemperatur | deg C (x0.1) |
-| IR[11] | Vorlauf Hauptverteiler | deg C (x0.1) |
-| IR[12] | Ruecklauf Hauptverteiler | deg C (x0.1) |
-| IR[31-34] | Puffer Schichtung (4 Sensoren) | deg C (x0.1) |
-| IR[35] | Puffer Fuellstand | % |
-| IR[51-53] | HK1 Ist/Soll/Mischer | deg C / % |
-| IR[56-58] | HK2 Ist/Soll/Mischer | deg C / % |
-| IR[61-63] | HK3 Ist/Soll/Mischer | deg C / % |
-| IR[70] | Warmwasser Ist | deg C (x0.1) |
-| IR[81] | Verdichter Betriebsstunden | h |
-| IR[82] | Verdichter Starts | - |
-| IR[84-86] | PHX Austritt/Eintritt/Sek.RL | deg C (x0.1) |
-| IR[87] | Anlagendruck | bar (x0.1) |
+| Register | Parameter | Einheit | Faktor |
+|----------|-----------|---------|--------|
+| IR[0] | Betriebsprogramm (Aus/Frostschutz/Automatik) | Enum | 1 |
+| IR[1] | Betriebsart (Standby/Heizen/Kuehlen/TWW/...) | Enum | 1 |
+| IR[2] | SG Ready (EVU-Sperre/Normal/Erhoet/Max) | Enum | 1 |
+| IR[3] | Aussentemperatur | deg C | /10 |
+| IR[11-12] | Anlagenvorlauf / -ruecklauf | deg C | /10 |
+| IR[13] | Anlagenvorlauf-Soll | deg C | 1 |
+| IR[21] | TWW Temperatur-Soll | deg C | 1 |
+| IR[23-24] | TWW Speicher oben / unten | deg C | /10 |
+| IR[31-34] | Puffer Schichtung (4 Sensoren) | deg C | /10 |
+| IR[35] | Puffer Fuellstand | % | 1 |
+| IR[51-53] | HK1 Ist/Soll/Mischer | deg C / % | /10, 1, 1 |
+| IR[56-58] | HK2 Ist/Soll/Mischer | deg C / % | /10, 1, 1 |
+| IR[61-63] | HK3 Ist/Soll/Mischer | deg C / % | /10, 1, 1 |
+| IR[81] | WP1 Betriebsstunden | h | 1 |
+| IR[82] | WP1 Starts | - | 1 |
+| IR[84-86] | WP1 VL / RL Sek. / RL Hydraulikmodul | deg C | /10 |
+| IR[87] | WP1 Wasserdruck | bar | /10 |
+| IR[90] | WP1 Volumenstrom | m3/h | /10 |
+| IR[92] | WP1 Verdichter Frequenz | Hz | 1 |
+| IR[237-255] | Energiezaehler (Strom/Waerme Heizen/WW) | kWh | DWORD |
+
+**Hinweis:** Sollwert-Register liefern ganzzahlige Grad (Faktor 1), obwohl die offizielle Doku Faktor 10 angibt. Die Ist-Werte haben korrekt Faktor 10.
 
 ### Projektstruktur
 
 ```
-vitocal_dashboard.py   # Hauptanwendung (Modbus-Poller + HTTP-Server + eingebettetes HTML/JS/CSS)
-climatix_cloud.py      # Climatix IC Cloud API Poller
+vitocal_dashboard.py   # Hauptanwendung (Modbus-Poller + HTTP-Server + HTML/JS/CSS)
 history_db.py          # SQLite-Datenbank fuer historische Werte
 config.json            # Lokale Konfiguration (wird automatisch erstellt)
 vitocal_history.db     # SQLite-Datenbank (wird automatisch erstellt)
@@ -119,10 +107,11 @@ vitocal_history.db     # SQLite-Datenbank (wird automatisch erstellt)
 
 Getestet mit:
 - Viessmann Vitocal 250-A Pro mit Siemens Climatix Controller
-- Der Modbus-Server ignoriert die Slave-ID -- alle IDs 0-247 liefern die gleichen Daten
-- Register-Bereich: IR[0..89], HR[3,4,213], 6 Coils
+- Modbus-Server ignoriert Slave-ID -- alle IDs 0-247 liefern gleiche Daten
+- Scan-Bereich: IR[0..142] + IR[237..256] in 3 Bloecken (max 125 Register/Request)
+- Max 125 Register pro FC04-Anfrage (Modbus-Spezifikation)
 
-Andere Vitocal-Modelle mit Climatix-Steuerung (z.B. Vitocal 252-A) koennten kompatibel sein, die Register-Belegung kann aber abweichen.
+Andere Vitocal-Modelle mit Climatix-Steuerung koennten kompatibel sein, die Register-Belegung kann aber abweichen.
 
 ### Lizenz
 
@@ -132,72 +121,46 @@ MIT License -- siehe [LICENSE](LICENSE)
 
 ## English
 
-Local real-time dashboard for the **Viessmann Vitocal 250-A Pro** heat pump with Siemens Climatix controller.
+Local real-time dashboard for the **Viessmann Vitocal 250-A Pro** heat pump with Siemens Climatix controller. Fully local via **Modbus/TCP** -- no cloud, no external dependencies.
 
-Reads live data via **Modbus/TCP** directly from the heat pump and optionally via the **Siemens Climatix IC Cloud API** (refrigerant circuit data), displaying everything on an interactive web dashboard.
+Register mapping based on the **official Viessmann Modbus parameter list** (Vitocontrol 250-A Pro, 07/2025).
 
 ### Features
 
-- **Live system schematic** -- SVG diagram showing heat pump, buffer tank, 3 heating circuits, and freshwater station
-- **Dynamic colors** -- Temperature values automatically color-coded (blue = cold, red = hot)
-- **Modbus/TCP** -- Direct polling of Climatix input registers (temperatures, pressures, buffer stratification, heating circuits, compressor counters)
-- **Climatix IC Cloud** -- Optional access to the full refrigerant circuit (discharge pressure, suction pressure, hot gas, suction gas, EEV, compressor power, fan, defrost counters, COP/JAZ)
-- **Daily trend charts** -- Historical data with calendar navigation, 5 preset views (temperatures, buffer, heating circuits, DHW, pressure)
-- **SQLite logging** -- All measurements automatically stored in a local database
-- **Mobile-friendly** -- Responsive design, works on smartphone, tablet, and desktop
-- **Configurable** -- IP address configurable via UI, CLI, or config.json; dashboard can be shared with friends who have the same heat pump
+- **Live system schematic** -- SVG with heat pump (compressor Hz, operating state, power, pressure), buffer tank (4 stratification temps + setpoint + fill level), 3 heating circuits (actual/setpoint/mixer), and freshwater station (DHW storage temps, setpoint, fill level, loading pump)
+- **Dynamic colors** -- Temperatures auto-colored (blue to red), pressure green/yellow/red
+- **80 Modbus registers** -- Temperatures, setpoints, pressures, compressor frequency, volume flow, operating states, mixers, pumps, energy counters, operating hours
+- **"All Data" tab** -- Searchable table of all registers, grouped by category
+- **10 chart presets** -- Temperatures, buffer, heating circuits, DHW, HP1 temps, compressor, pressure/flow, mixers, pumps/power, fill levels
+- **SQLite logging** -- All values auto-stored in local database with daily trend charts and calendar navigation
+- **Mobile-friendly** -- Responsive design for phone, tablet, and desktop
+- **Configurable** -- IP via UI, CLI, or config.json; setup screen on first launch
 - **Zero dependencies** -- Only `pymodbus` as Python dependency, no framework, no build step
 
 ### Requirements
 
 - Python 3.10+
+- `pymodbus` (3.10+)
 - Network access to the heat pump (Modbus/TCP, port 502)
-- Optional: Climatix IC Cloud token for refrigerant circuit data
+- Modbus/TCP must be enabled on the heat pump: Main menu > Settings > Network > Building management extension
 
 ### Installation
 
 ```bash
-git clone https://github.com/YOUR-USERNAME/vitocal-250a-dashboard.git
-cd vitocal-250a-dashboard
+git clone https://github.com/pit711/vitocal-250a-pro-dashboard.git
+cd vitocal-250a-pro-dashboard
 pip install -r requirements.txt
 ```
 
 ### Usage
 
 ```bash
-# Modbus only (no cloud)
 python vitocal_dashboard.py --host 192.168.1.100
-
-# With Climatix Cloud (refrigerant circuit data)
-CLIMATIX_TOKEN="<token>" CLIMATIX_PLANT_ID="<plant-id>" CLIMATIX_TENANT_ID="<tenant-id>" python vitocal_dashboard.py --host 192.168.1.100
 ```
 
-Then open in browser: **http://localhost:8088/**
+Then open **http://localhost:8088/** in your browser.
 
-On first start without `--host`, a setup screen is shown where the IP address can be entered.
-
-### Configuration
-
-| Parameter | Source | Description |
-|-----------|--------|------------|
-| `--host` | CLI | Heat pump IP address |
-| `--listen` | CLI | Listen address (default: `0.0.0.0:8088`) |
-| `CLIMATIX_TOKEN` | Env | Bearer token from `localStorage._token` on climatixic.com |
-| `CLIMATIX_PLANT_ID` | Env / config.json | Plant ID of the installation |
-| `CLIMATIX_TENANT_ID` | Env / config.json | Tenant ID of the account |
-
-The IP address can also be changed via the settings icon in the dashboard header and is persisted in `config.json`.
-
-#### Climatix Cloud Token
-
-The token comes from the browser session on https://www.climatixic.com:
-
-1. Log in to climatixic.com
-2. Open Chrome DevTools (F12)
-3. Application -> Local Storage -> copy `_token`
-4. Set as environment variable `CLIMATIX_TOKEN`
-
-The token rotates with the browser session and must be renewed when 401 errors occur.
+On first start without `--host`, a setup screen appears for IP entry. The IP can be changed anytime via the settings icon.
 
 ### API Endpoints
 
@@ -205,40 +168,39 @@ The token rotates with the browser session and must be renewed when 401 errors o
 |----------|------------|
 | `GET /` | HTML dashboard |
 | `GET /api/values` | Current Modbus values (JSON) |
-| `GET /api/cloud` | Current cloud values (JSON) |
 | `GET /api/config` | Read configuration |
 | `POST /api/config` | Write configuration |
 | `GET /api/history?date=2026-04-12&keys=t_flow_main,buf_top` | Historical daily values |
 | `GET /api/history/days` | List of available days |
 
-### Register Map
+### Register Map (excerpt)
 
-The Modbus registers were determined empirically by matching live values against the Climatix diagnostic screens:
+Based on the official Viessmann Modbus parameter list. Full map available in the "All Data" tab.
 
-| Register | Parameter | Unit |
-|----------|-----------|------|
-| IR[3] | Outdoor temperature | deg C (x0.1) |
-| IR[11] | Flow temperature (main) | deg C (x0.1) |
-| IR[12] | Return temperature (main) | deg C (x0.1) |
-| IR[31-34] | Buffer stratification (4 sensors) | deg C (x0.1) |
-| IR[35] | Buffer fill level | % |
-| IR[51-53] | HC1 actual/setpoint/mixer | deg C / % |
-| IR[56-58] | HC2 actual/setpoint/mixer | deg C / % |
-| IR[61-63] | HC3 actual/setpoint/mixer | deg C / % |
-| IR[70] | DHW temperature | deg C (x0.1) |
-| IR[81] | Compressor operating hours | h |
-| IR[82] | Compressor starts | - |
-| IR[84-86] | PHX outlet/inlet/sec. return | deg C (x0.1) |
-| IR[87] | System pressure | bar (x0.1) |
+| Register | Parameter | Unit | Factor |
+|----------|-----------|------|--------|
+| IR[0] | Operating program (Off/Frost protection/Auto) | Enum | 1 |
+| IR[1] | Operating mode (Standby/Heating/Cooling/DHW/...) | Enum | 1 |
+| IR[3] | Outdoor temperature | deg C | /10 |
+| IR[11-12] | System flow / return temperature | deg C | /10 |
+| IR[13] | System flow setpoint | deg C | 1 |
+| IR[31-34] | Buffer stratification (4 sensors) | deg C | /10 |
+| IR[84-86] | HP1 flow / return sec. / return hydraulic module | deg C | /10 |
+| IR[87] | HP1 water pressure | bar | /10 |
+| IR[90] | HP1 volume flow | m3/h | /10 |
+| IR[92] | HP1 compressor frequency | Hz | 1 |
+| IR[237-255] | Energy counters (electricity/heat, heating/DHW) | kWh | DWORD |
+
+**Note:** Setpoint registers deliver whole degrees (factor 1), despite the official docs stating factor 10. Actual values correctly use factor 10.
 
 ### Compatibility
 
 Tested with:
 - Viessmann Vitocal 250-A Pro with Siemens Climatix controller
-- The Modbus server ignores the slave ID -- all IDs 0-247 return the same data
-- Register range: IR[0..89], HR[3,4,213], 6 coils
+- Modbus server ignores slave ID -- all IDs 0-247 return the same data
+- Scan range: IR[0..142] + IR[237..256] in 3 blocks (max 125 registers/request)
 
-Other Vitocal models with Climatix controllers (e.g., Vitocal 252-A) may be compatible, but the register layout could differ.
+Other Vitocal models with Climatix controllers may be compatible, but register layout could differ.
 
 ### License
 
