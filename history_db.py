@@ -1,7 +1,7 @@
 """
 SQLite history logger for Vitocal dashboard.
 ---------------------------------------------
-Stores all polled Modbus values (and optionally cloud values) with timestamps.
+Stores all polled Modbus values with timestamps.
 Designed for append-heavy write and date-range read.
 
 Schema:
