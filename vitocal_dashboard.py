@@ -23,37 +23,37 @@ from urllib.parse import parse_qs, urlparse
 
 from pymodbus.client import ModbusTcpClient
 
-import climatix_cloud
 import history_db
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
-
-# Cloud poller is opt-in. Without CLIMATIX_TOKEN the UI toggle stays visible but
-# /api/cloud returns an error; with it, start() spins up the background fetcher.
-CLOUD_ENABLED = bool(os.environ.get("CLIMATIX_TOKEN"))
 
 PORT = 502
 SLAVE = 1
 LISTEN = ("0.0.0.0", 8088)
 
 # ----------------------------------------------------------------------------
-# Register map (input registers, FC04) — derived from live probe on 2026-04-11.
+# Register map (input registers, FC04).
+# Source: Official "Vitocontrol 250-A Pro Modbus DE 07/2025" parameter list.
 # Each entry: (addr, key, label, unit, scale, signed, group)
+#   Optional 8th element: width (2 = DWORD/32-bit across addr+addr+1)
 # scale=10  -> raw/10  (e.g. 557 -> 55.7)
 # scale=1   -> raw as-is
+# DWORD registers (width=2): value = (raw[addr] << 16) | raw[addr+1]
 # ----------------------------------------------------------------------------
-# Register labels verified 2026-04-11 against Climatix diagnostic data-point
-# screens (HPs.ProcD.HP1.InpReg.*, Buffer.ProcD.r*, HCC1/2/3.rFlowTemp*).
-# Exact value matches allow confident naming of most registers.
 REGS = [
-    # --- Device / clock ---
-    (0,  "sw_major",  "SW major",      "",   1, False, "device"),
-    (1,  "sw_minor",  "SW minor",      "",   1, False, "device"),
-    (2,  "sw_patch",  "SW patch",      "",   1, False, "device"),
-    # IR[3] matches the real outdoor-air temperature (verified 2026-04-12:
-    # value 14.2 while actual ambient was 14.4). IR[13] reads ~3 deg C and is
-    # likely an unused/defective ambient sensor input — keep as unknown.
-    (3,  "t_outdoor",    "Aussenluft",                    "°C", 10, True,  "hydraulik"),
+    # --- System / Betriebszustand ---
+    (0,  "plant_mode",   "Betriebsprogramm",             "",   1, False, "system"),  # 1=Aus,2=Frostschutz,3=Automatik
+    (1,  "system_mode",  "Betriebsart",                  "",   1, False, "system"),  # 1=Standby..9=Aus
+    (2,  "sg_ready",     "SG Ready",                     "",   1, False, "system"),  # 1=EVU-Sperre,2=Normal,3=Erhoet,4=Max
+
+    # --- Temperaturen Allgemein ---
+    (3,  "t_outdoor",    "Aussentemperatur",              "°C", 10, True,  "hydraulik"),
+    (11, "t_flow_main",  "Anlagenvorlauf",               "°C", 10, True,  "hydraulik"),
+    (12, "t_return_main","Anlagenruecklauf",             "°C", 10, True,  "hydraulik"),
+    # Sollwerte kommen als ganzzahlige Grad (Faktor 1), obwohl Doku Faktor 10 sagt
+    (13, "t_flow_soll",  "Anlagenvorlauf-Soll",          "°C", 1,  False, "hydraulik"),
+
+    # --- Uhrzeit ---
     (4,  "clk_h",     "Stunde",        "",   1, False, "device"),
     (5,  "clk_m",     "Minute",        "",   1, False, "device"),
     (6,  "clk_s",     "Sekunde",       "",   1, False, "device"),
@@ -62,68 +62,111 @@ REGS = [
     (9,  "clk_d",     "Tag",           "",   1, False, "device"),
     (10, "clk_dow",   "Wochentag",     "",   1, False, "device"),
 
-    # --- Hydraulik / Sekundaerkreis ---
-    (11, "t_flow_main",  "Vorlauf (Hauptverteiler)",    "°C", 10, True,  "hydraulik"),
-    (12, "t_return_main","Ruecklauf (Hauptverteiler)",  "°C", 10, True,  "hydraulik"),
-    (13, "t_ir13",       "IR13 (Ambient-Alt?)",         "°C", 10, True,  "status"),
-    (84, "t_phx_out",    "PHX Austritt (VL Sek.)",      "°C", 10, True,  "hydraulik"),
-    (85, "t_phx_in",     "PHX Eintritt (RL Sek.)",      "°C", 10, True,  "hydraulik"),
-    (86, "t_sec_ret",    "Sek.kreis RL (gedaempft)",    "°C", 10, True,  "hydraulik"),
-    (87, "p_sys",        "Anlagendruck",                "bar",10, False, "hydraulik"),
-    (21, "p_21",         "Druck IR21 (Sauggas?)",       "bar",10, False, "hydraulik"),
+    # --- Warmwasser (TWW) ---
+    (19, "dhw_time_prog",   "TWW Zeitprogramm",          "",   1, False, "ww"),
+    (20, "dhw_fill",        "TWW Fuellstand",            "%",  1, False, "ww"),
+    (21, "dhw_temp_soll",   "TWW Temperatur-Soll",       "°C", 1,  False, "ww"),
+    (22, "dhw_flow_temp",   "TWW Vorlauftemperatur",      "°C", 10, True,  "ww"),
+    (23, "dhw_temp_top",    "TWW Speicher oben",          "°C", 10, True,  "ww"),
+    (24, "dhw_temp_bottom", "TWW Speicher unten",         "°C", 10, True,  "ww"),
+    (25, "dhw_pump_soll",   "TWW Ladepumpe Soll",        "%",  1, False, "ww"),
+    (26, "dhw_eheater_h",   "TWW E-Heizstab Std.",       "h",  1, False, "ww"),
+    (28, "dhw_op_mode",     "TWW Betriebsart",            "",  1, False, "ww"),  # 1=Standby,2=Heizen
 
     # --- Pufferspeicher ---
-    (31, "buf_top",      "Puffer oben",                 "°C", 10, True,  "puffer"),
-    (32, "buf_top_mid",  "Puffer oben-Mitte",           "°C", 10, True,  "puffer"),
-    (33, "buf_low_mid",  "Puffer unten-Mitte",          "°C", 10, True,  "puffer"),
-    (34, "buf_bottom",   "Puffer unten",                "°C", 10, True,  "puffer"),
-    (35, "buf_fill",     "Puffer Fill level",           "%",  1,  False, "puffer"),
-
-    # --- Warmwasser ---
-    (70, "t_dhw",        "Warmwasser-Ist",              "°C", 10, True,  "ww"),
-    (71, "dhw_hyst",     "WW Hysterese/Delta",          "K",  10, False, "ww"),
-    (23, "t_dhw_23",     "WW Sensor 23 (?)",            "°C", 10, True,  "ww"),
-    (24, "t_dhw_24",     "WW Sensor 24 (?)",            "°C", 10, True,  "ww"),
+    (29, "buf_op_mode",    "Puffer Betriebszustand",      "",  1, False, "puffer"),
+    (30, "buf_temp_soll",  "Puffer Temperatur-Soll",     "°C", 1,  False, "puffer"),
+    (31, "buf_top",        "Puffer oben",                "°C", 10, True,  "puffer"),
+    (32, "buf_top_mid",    "Puffer oben-Mitte",          "°C", 10, True,  "puffer"),
+    (33, "buf_low_mid",    "Puffer unten-Mitte",         "°C", 10, True,  "puffer"),
+    (34, "buf_bottom",     "Puffer unten",               "°C", 10, True,  "puffer"),
+    (35, "buf_fill",       "Puffer Fuellstand",          "%",  1, False, "puffer"),
+    (36, "buf_eheater_h",  "Puffer E-Heizstab Std.",     "h",  1, False, "puffer"),
 
     # --- Heizkreis 1 ---
-    (51, "hk1_ist",   "HK1 VL-Ist",                     "°C", 10, True,  "hk1"),
-    (52, "hk1_soll",  "HK1 VL-Soll",                    "°C", 1,  True,  "hk1"),
-    (53, "hk1_mix",   "HK1 3-Wege-Mischer",             "%",  1,  False, "hk1"),
+    (49, "hk1_op_mode",  "HK1 Betriebsart",              "",  1, False, "hk1"),
+    (50, "hk1_time_prog","HK1 Zeitprogramm",              "",  1, False, "hk1"),
+    (51, "hk1_ist",      "HK1 VL-Ist",                  "°C", 10, True,  "hk1"),
+    (52, "hk1_soll",     "HK1 VL-Soll",                 "°C", 1,  False, "hk1"),
+    (53, "hk1_mix",      "HK1 Mischer",                 "%",  1, False, "hk1"),
 
     # --- Heizkreis 2 ---
-    (56, "hk2_ist",   "HK2 VL-Ist",                     "°C", 10, True,  "hk2"),
-    (57, "hk2_soll",  "HK2 VL-Soll",                    "°C", 1,  True,  "hk2"),
-    (58, "hk2_mix",   "HK2 3-Wege-Mischer",             "%",  1,  False, "hk2"),
+    (54, "hk2_op_mode",  "HK2 Betriebsart",              "",  1, False, "hk2"),
+    (55, "hk2_time_prog","HK2 Zeitprogramm",              "",  1, False, "hk2"),
+    (56, "hk2_ist",      "HK2 VL-Ist",                  "°C", 10, True,  "hk2"),
+    (57, "hk2_soll",     "HK2 VL-Soll",                 "°C", 1,  False, "hk2"),
+    (58, "hk2_mix",      "HK2 Mischer",                 "%",  1, False, "hk2"),
 
     # --- Heizkreis 3 ---
-    (61, "hk3_ist",   "HK3 VL-Ist",                     "°C", 10, True,  "hk3"),
-    (62, "hk3_soll",  "HK3 VL-Soll",                    "°C", 1,  True,  "hk3"),
-    (63, "hk3_mix",   "HK3 3-Wege-Mischer",             "%",  1,  False, "hk3"),
+    (59, "hk3_op_mode",  "HK3 Betriebsart",              "",  1, False, "hk3"),
+    (60, "hk3_time_prog","HK3 Zeitprogramm",              "",  1, False, "hk3"),
+    (61, "hk3_ist",      "HK3 VL-Ist",                  "°C", 10, True,  "hk3"),
+    (62, "hk3_soll",     "HK3 VL-Soll",                 "°C", 1,  False, "hk3"),
+    (63, "hk3_mix",      "HK3 Mischer",                 "%",  1, False, "hk3"),
 
-    # --- Verdichter Zaehler ---
-    (81, "cmp_hours", "Verdichter Betriebsstunden",     "h",  1,  False, "counter"),
-    (82, "cmp_cycles","Verdichter Starts",              "",   1,  False, "counter"),
+    # --- Externer Waermeerzeuger ---
+    (69, "ext_wez_mix",       "Ext.WEZ Bivalenzmischer",    "%",  1, False, "ext_wez"),
+    (70, "ext_wez_flow_temp", "Ext.WEZ Vorlauftemp.",       "°C", 10, True,  "ext_wez"),
+    (71, "ext_wez_temp_soll", "Ext.WEZ Temperatur-Soll",    "°C", 1,  False, "ext_wez"),
+    (72, "ext_wez_hours",     "Ext.WEZ Betriebsstd.",       "h",  1, False, "ext_wez"),
+    (74, "ext_wez_op_mode",   "Ext.WEZ Betriebsart",        "",  1, False, "ext_wez"),
 
-    # --- Extended registers (discovered 2026-04-12) ---
-    (88, "ir88",      "IR88",                           "",   1,  False, "status"),
-    (89, "ir89",      "IR89",                           "",   1,  False, "status"),
+    # --- Waermepumpe 1 ---
+    (79, "wp1_op_mode",      "WP1 Betriebszustand",        "",   1, False, "wp1"),
+    (80, "wp1_power_soll",   "WP1 Leistungs-Soll",         "%",  1, False, "wp1"),
+    (81, "wp1_hours",        "WP1 Betriebsstunden",         "h",  1, False, "wp1"),
+    (82, "wp1_cycles",       "WP1 Starts",                  "",   1, False, "wp1"),
+    (83, "wp1_noise_red",    "WP1 Geraeuschreduzierung",    "",   1, False, "wp1"),  # 0=Keine,1=Leicht,2=Stark
+    (84, "wp1_flow_temp",    "WP1 Vorlauf Sek.",            "°C", 10, True,  "wp1"),
+    (85, "wp1_return_temp",  "WP1 Ruecklauf Sek.",          "°C", 10, True,  "wp1"),
+    (86, "wp1_hyd_return",   "WP1 RL Hydraulikmodul",       "°C", 10, True,  "wp1"),
+    (87, "wp1_pressure",     "WP1 Wasserdruck",             "bar",10, True,  "wp1"),
+    (88, "wp1_pump_soll",    "WP1 Sek.pumpe Soll",          "%",  1, False, "wp1"),
+    (89, "wp1_mixer",        "WP1 Mischer RL-Anhebung",     "%",  1, False, "wp1"),
+    (90, "wp1_volume_flow",  "WP1 Volumenstrom",            "m³/h",10,True, "wp1"),
+    (91, "wp1_manual_mode",  "WP1 Manueller Betrieb",       "",   1, False, "wp1"),
+    (92, "wp1_comp_freq",    "WP1 Verdichter Frequenz",     "Hz", 1, False, "wp1"),
 
-    # --- Status / Unbekannt ---
-    (27, "misc_27",   "IR27 (nicht Verd.-Hz)",          "",   1,  False, "status"),
-    (37, "misc_37",   "IR37",                           "",   1,  False, "status"),
-    (19, "misc_19",   "IR19",                           "",   1,  False, "status"),
-    (20, "misc_20",   "IR20",                           "",   1,  False, "status"),
-    (30, "misc_30",   "IR30",                           "",   1,  False, "status"),
-    (49, "misc_49",   "IR49",                           "",   1,  False, "status"),
-    (50, "misc_50",   "IR50",                           "",   1,  False, "status"),
-    (79, "misc_79",   "IR79",                           "",   1,  False, "status"),
-    (80, "misc_80",   "IR80",                           "",   1,  False, "status"),
+    # --- Waermepumpe 1 Erweitert ---
+    (135,"wp1_defrost_lvl",  "WP1 Abtau Bedarf",            "%",  1, False, "wp1"),
+    (139,"wp1_power_limit",  "WP1 Leistungsbegrenzung",     "%",  1, False, "wp1"),
+    (140,"wp1_temp_soll",    "WP1 Temperatur-Soll",         "°C", 1,  False,"wp1"),
+    (141,"wp1_ctrl_method",  "WP1 Regelungsmethode",        "",   1, False, "wp1"),
+    (142,"wp1_ready",        "WP1 Betriebsbereitschaft",    "",   1, False, "wp1"),
+
+    # --- Energiezaehler (DWORD, kWh) ---
+    (237,"nrg_dhw_eheat_yr",  "TWW E-Heizstab Strom aktuell",   "kWh", 1, False, "energie", 2),
+    (239,"nrg_dhw_eheat_ly",  "TWW E-Heizstab Strom Vorjahr",   "kWh", 1, False, "energie", 2),
+    (241,"nrg_wp1_heat_el_yr","WP1 Strom Heizen aktuell",       "kWh", 1, False, "energie", 2),
+    (243,"nrg_wp1_heat_el_ly","WP1 Strom Heizen Vorjahr",       "kWh", 1, False, "energie", 2),
+    (245,"nrg_wp1_heat_th_yr","WP1 Waerme Heizen aktuell",      "kWh", 1, False, "energie", 2),
+    (247,"nrg_wp1_heat_th_ly","WP1 Waerme Heizen Vorjahr",      "kWh", 1, False, "energie", 2),
+    (249,"nrg_wp1_dhw_el_yr", "WP1 Strom WW aktuell",           "kWh", 1, False, "energie", 2),
+    (251,"nrg_wp1_dhw_el_ly", "WP1 Strom WW Vorjahr",           "kWh", 1, False, "energie", 2),
+    (253,"nrg_wp1_dhw_th_yr", "WP1 Waerme WW aktuell",          "kWh", 1, False, "energie", 2),
+    (255,"nrg_wp1_dhw_th_ly", "WP1 Waerme WW Vorjahr",          "kWh", 1, False, "energie", 2),
 ]
 
-# Determine the contiguous read range: min..max addr
+# Build lookup for DWORD registers (width=2): addr -> True
+_DWORD_ADDRS = {r[0] for r in REGS if len(r) > 7 and r[7] == 2}
+
+# Scan ranges — Modbus FC04 allows max 125 words per request.
+# We split into blocks to cover the full register space.
 _ADDRS = [r[0] for r in REGS]
-SCAN_START = min(_ADDRS)
-SCAN_COUNT = max(_ADDRS) - SCAN_START + 1
+# For DWORD regs we also need addr+1
+_MAX_ADDR = max(a + (1 if a in _DWORD_ADDRS else 0) for a in _ADDRS)
+_MIN_ADDR = min(_ADDRS)
+
+_SCAN_BLOCKS = []
+_blk_start = _MIN_ADDR
+while _blk_start <= _MAX_ADDR:
+    _blk_count = min(125, _MAX_ADDR - _blk_start + 1)
+    _SCAN_BLOCKS.append((_blk_start, _blk_count))
+    _blk_start += _blk_count
+
+# Keep legacy names for backward compat in logging
+SCAN_START = _MIN_ADDR
+SCAN_COUNT = _MAX_ADDR - _MIN_ADDR + 1
 
 
 # ----------------------------------------------------------------------------
@@ -162,16 +205,22 @@ _lock = threading.Lock()
 _snapshot = {"ts": 0, "ok": False, "error": None, "values": {}, "raw": {}}
 
 
-def _decode(raw_words):
+def _decode(raw_by_addr):
     out = {}
-    raw_by_addr = {SCAN_START + i: w for i, w in enumerate(raw_words)}
-    for addr, key, label, unit, scale, signed, group in REGS:
+    for reg in REGS:
+        addr, key, label, unit, scale, signed, group = reg[:7]
+        width = reg[7] if len(reg) > 7 else 1
         w = raw_by_addr.get(addr)
         if w is None:
             continue
-        v = w
-        if signed and v >= 32768:
-            v -= 65536
+        if width == 2:
+            # DWORD: Middle-Endian — addr=HIGH word, addr+1=LOW word
+            w_lo = raw_by_addr.get(addr + 1, 0)
+            v = (w << 16) | w_lo
+        else:
+            v = w
+            if signed and v >= 32768:
+                v -= 65536
         val = v / scale if scale != 1 else v
         out[key] = {
             "addr": addr,
@@ -180,7 +229,7 @@ def _decode(raw_words):
             "value": val,
             "group": group,
         }
-    return out, raw_by_addr
+    return out
 
 
 def _poll_loop():
@@ -202,15 +251,25 @@ def _poll_loop():
                         pass
                 client = ModbusTcpClient(host, port=PORT, timeout=3)
                 client.connect()
-            r = client.read_input_registers(
-                address=SCAN_START, count=SCAN_COUNT, device_id=SLAVE
-            )
-            if r and not r.isError():
-                values, raw = _decode(r.registers)
+            # Read all scan blocks (max 125 regs per Modbus request)
+            raw_by_addr = {}
+            read_ok = True
+            for blk_start, blk_count in _SCAN_BLOCKS:
+                r = client.read_input_registers(
+                    address=blk_start, count=blk_count, device_id=SLAVE
+                )
+                if r and not r.isError():
+                    for i, w in enumerate(r.registers):
+                        raw_by_addr[blk_start + i] = w
+                else:
+                    read_ok = False
+                    break
+            if read_ok:
+                values = _decode(raw_by_addr)
                 with _lock:
                     _snapshot.update(
                         ts=time.time(), ok=True, error=None,
-                        values=values, raw=raw,
+                        values=values, raw=raw_by_addr,
                     )
                 try:
                     history_db.log_snapshot(values)
@@ -387,15 +446,6 @@ svg.schem{display:block;min-width:900px;width:100%;height:auto;font-family:inher
 .card .bar{position:absolute;bottom:0;left:0;right:0;height:3px;
            border-radius:0 0 10px 10px;transition:background .6s}
 
-/* ========== Cloud Section ========== */
-.cloud-wrap{margin-top:16px;background:var(--panel);border:1px solid var(--border);
-            border-radius:var(--radius);padding:16px}
-.cloud-wrap[hidden]{display:none}
-.cloud-wrap h2{margin:0 0 10px;font-size:12px;text-transform:uppercase;
-               letter-spacing:.08em;color:var(--muted);font-weight:700;
-               display:flex;align-items:center;gap:8px}
-.cloud-wrap h2::after{content:"";flex:1;height:1px;background:var(--border)}
-.cloud-wrap h2:not(:first-of-type){margin-top:18px}
 
 /* ========== Chart Section ========== */
 .chart-section{margin-top:16px;background:var(--panel);border:1px solid var(--border);
@@ -422,9 +472,39 @@ svg.schem{display:block;min-width:900px;width:100%;height:auto;font-family:inher
   .preset{padding:4px 10px;font-size:11px}
 }
 
+/* ========== Tabs ========== */
+.tab-bar{display:flex;gap:0;border-bottom:2px solid var(--border);margin-bottom:0;
+         padding:0 16px;background:var(--panel)}
+.tab-btn{padding:10px 20px;border:none;background:none;color:var(--muted);
+         font-size:13px;font-weight:600;cursor:pointer;border-bottom:2px solid transparent;
+         margin-bottom:-2px;transition:.15s;font-family:inherit}
+.tab-btn:hover{color:var(--text)}
+.tab-btn.active{color:var(--accent);border-bottom-color:var(--accent)}
+.tab-pane{display:none}
+.tab-pane.active{display:block}
+
+/* ========== Alle Daten Tabelle ========== */
+.data-table-wrap{padding:16px;max-width:1360px;margin:0 auto}
+.data-table{width:100%;border-collapse:collapse;font-size:13px}
+.data-table th{text-align:left;padding:8px 12px;color:var(--muted);font-size:11px;
+               text-transform:uppercase;letter-spacing:.05em;border-bottom:2px solid var(--border);
+               position:sticky;top:0;background:var(--bg);z-index:1}
+.data-table td{padding:6px 12px;border-bottom:1px solid var(--border)}
+.data-table tr:hover{background:var(--panel2)}
+.data-table .grp{color:var(--accent);font-weight:600;text-transform:uppercase;font-size:11px;letter-spacing:.04em}
+.data-table .addr{color:#343b44;font-family:ui-monospace,monospace;font-size:12px}
+.data-table .val{font-weight:700;font-variant-numeric:tabular-nums}
+.data-table .unit-col{color:var(--muted)}
+.data-filter{padding:16px 16px 0;max-width:1360px;margin:0 auto;display:flex;gap:10px;align-items:center}
+.data-filter input{flex:1;max-width:300px;padding:8px 12px;border:1px solid var(--border);
+                   border-radius:8px;background:var(--bg);color:var(--text);font-size:13px;
+                   font-family:inherit;outline:none}
+.data-filter input:focus{border-color:var(--accent)}
+.data-filter .count{color:var(--muted);font-size:12px}
+
 details{margin-top:14px}
 details summary{cursor:pointer;color:var(--accent);font-size:12px}
-#raw,#cloud-raw{font:12px/1.5 ui-monospace,monospace;color:var(--muted);
+#raw{font:12px/1.5 ui-monospace,monospace;color:var(--muted);
      background:var(--bg);border:1px solid var(--border);
      border-radius:8px;padding:12px;overflow:auto;margin-top:8px;max-height:400px}
 footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
@@ -497,17 +577,19 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
     <span id="status"><span class="dot"></span>verbinde...</span>
     <span id="updated"></span>
     <span id="clock"></span>
-    <label class="toggle" id="cloud-toggle-lbl">
-      <input type="checkbox" id="cloud-toggle">
-      <span>Climatix Cloud</span>
-    </label>
     <button class="btn-icon" id="settings-btn" title="Einstellungen">&#9881;</button>
   </div>
 </header>
 
+<div class="tab-bar">
+  <button class="tab-btn active" data-tab="dashboard">Dashboard</button>
+  <button class="tab-btn" data-tab="alle-daten">Alle Daten</button>
+</div>
+
+<div id="tab-dashboard" class="tab-pane active">
 <main>
 <div class="scheme-wrap">
-<svg class="schem" viewBox="0 0 1280 920" xmlns="http://www.w3.org/2000/svg">
+<svg class="schem" viewBox="0 0 1280 1000" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="tank-grad" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#2a1c1c"/>
@@ -517,87 +599,139 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
   </defs>
 
   <!-- =============================================================== -->
-  <!--  ROW 1: Aussentemperatur (y: 30..90)                            -->
+  <!--  ROW 1: System-Status + Aussentemperatur  (y: 20..90)           -->
   <!-- =============================================================== -->
-  <g transform="translate(40 30)">
-    <rect class="box" width="190" height="58" rx="8"/>
-    <text class="lbl" x="14" y="20">Aussenluft</text>
-    <text class="stat-v" x="14" y="46"><tspan class="val" id="v-outdoor">--</tspan><tspan class="u"> deg C</tspan></text>
+  <g transform="translate(40 20)">
+    <rect class="box" width="190" height="70" rx="8"/>
+    <text class="lbl" x="14" y="18">Aussentemperatur</text>
+    <text class="stat-v" x="14" y="48"><tspan class="val" id="v-outdoor">--</tspan><tspan class="u"> deg C</tspan></text>
+  </g>
+  <!-- System-Betriebsart oben rechts -->
+  <g transform="translate(1000 20)">
+    <rect class="box" width="240" height="70" rx="8"/>
+    <text class="lbl" x="14" y="18">Anlage</text>
+    <text fill="#e6edf3" font-size="14" font-weight="700" x="14" y="38" id="v-sys-mode-txt">--</text>
+    <text fill="var(--muted)" font-size="11" x="14" y="56">VL-Soll <tspan class="val" id="v-flow-soll">--</tspan> deg C</text>
   </g>
 
   <!-- =============================================================== -->
-  <!--  ROW 2: WP | Pipes | Puffer | Pipes | HK1-3  (y: 110..520)     -->
+  <!--  ROW 2: WP | Pipes+Pumpe | Puffer | Pipes | HK1-3              -->
   <!-- =============================================================== -->
 
-  <!-- === Waermepumpe (x:40..230, y:160..380) === -->
+  <!-- === Waermepumpe (x:40..240, y:120..420) === -->
   <g>
-    <rect class="hp-body" x="40" y="160" width="190" height="220" rx="10"/>
-    <line class="hp-grill" x1="52" y1="350" x2="218" y2="350"/>
-    <line class="hp-grill" x1="52" y1="358" x2="218" y2="358"/>
-    <line class="hp-grill" x1="52" y1="366" x2="218" y2="366"/>
-    <g transform="translate(135 268)">
-      <circle class="fan-ring" r="55"/>
+    <rect class="hp-body" x="40" y="120" width="200" height="300" rx="10"/>
+    <!-- Lueftungsgitter unten -->
+    <line class="hp-grill" x1="52" y1="380" x2="228" y2="380"/>
+    <line class="hp-grill" x1="52" y1="388" x2="228" y2="388"/>
+    <line class="hp-grill" x1="52" y1="396" x2="228" y2="396"/>
+    <!-- Ventilator -->
+    <g transform="translate(140 310)">
+      <circle class="fan-ring" r="50"/>
       <g class="fan-blades">
-        <path d="M0,-45 C13,-28 13,-13 0,0 C-13,-13 -13,-28 0,-45 Z"/>
-        <path d="M45,0 C28,13 13,13 0,0 C13,-13 28,-13 45,0 Z"/>
-        <path d="M0,45 C-13,28 -13,13 0,0 C13,13 13,28 0,45 Z"/>
-        <path d="M-45,0 C-28,-13 -13,-13 0,0 C-13,13 -28,13 -45,0 Z"/>
+        <path d="M0,-40 C11,-25 11,-11 0,0 C-11,-11 -11,-25 0,-40 Z"/>
+        <path d="M40,0 C25,11 11,11 0,0 C11,-11 25,-11 40,0 Z"/>
+        <path d="M0,40 C-11,25 -11,11 0,0 C11,11 11,25 0,40 Z"/>
+        <path d="M-40,0 C-25,-11 -11,-11 0,0 C-11,11 -25,11 -40,0 Z"/>
       </g>
-      <circle class="fan-hub" r="6"/>
+      <circle class="fan-hub" r="5"/>
     </g>
-    <text class="box-hdr" x="135" y="185" text-anchor="middle">Waermepumpe</text>
-    <text class="box-sub" x="135" y="340" text-anchor="middle">Vitocal 250-A Pro</text>
+    <!-- Titel -->
+    <text class="box-hdr" x="140" y="142" text-anchor="middle">Waermepumpe 1</text>
+    <!-- Verdichter Frequenz (Hauptwert) -->
+    <text fill="#e6edf3" font-size="28" font-weight="700" x="140" y="185" text-anchor="middle">
+      <tspan class="val" id="v-comp-freq">--</tspan><tspan fill="var(--muted)" font-size="14"> Hz</tspan>
+    </text>
+    <!-- Betriebszustand -->
+    <text fill="var(--muted)" font-size="11" x="140" y="205" text-anchor="middle" id="v-wp1-mode-txt">--</text>
+    <!-- Leistung + Druck -->
+    <text fill="var(--muted)" font-size="11" x="140" y="245" text-anchor="middle">
+      Leistung <tspan fill="#e6edf3" font-weight="700" id="v-wp1-pwr">--</tspan>%
+      &#160;&#160;Druck <tspan fill="#e6edf3" font-weight="700" id="v-psys">--</tspan> bar
+    </text>
+    <text class="box-sub" x="140" y="370" text-anchor="middle">Vitocal 250-A Pro</text>
   </g>
 
-  <!-- === Pipes WP <-> Puffer === -->
-  <!-- Vorlauf (rot): WP rechts y240 -> rechts -> hoch -> Puffer oben links -->
-  <path class="pipe flow" d="M 230 240 H 380 V 150 H 470"/>
-  <text class="pipe-lbl flow-t" x="305" y="138">VL <tspan class="val" id="v-flow-main">--</tspan> deg C</text>
-  <!-- Ruecklauf (blau): Puffer unten links -> runter -> links -> WP rechts y320 -->
-  <path class="pipe ret" d="M 470 470 H 380 V 320 H 230"/>
-  <text class="pipe-lbl ret-t" x="305" y="488">RL <tspan class="val" id="v-return-main">--</tspan> deg C</text>
+  <!-- === Pipes WP -> Puffer (Vorlauf rot, oben) === -->
+  <path class="pipe flow" d="M 240 200 H 360 V 155 H 490"/>
+  <!-- WP1 VL Sek. Temp auf der Pipe nahe WP -->
+  <text class="pipe-lbl flow-t" x="260" y="190" font-size="11">
+    WP1 <tspan class="val" id="v-wp1-flow">--</tspan>
+  </text>
+  <!-- Anlagen-VL Temp auf der Pipe nahe Puffer -->
+  <text class="pipe-lbl flow-t" x="360" y="143">VL <tspan class="val" id="v-flow-main">--</tspan> deg C</text>
 
-  <!-- === Pufferspeicher (x:470..630, y:120..500) === -->
+  <!-- Sekundaerpumpe auf dem Vorlauf -->
+  <g transform="translate(300 200)">
+    <circle class="pump-ring" r="16"/>
+    <text class="sym" x="0" y="5">P</text>
+  </g>
+  <text fill="var(--ok)" font-size="10" font-weight="600" x="300" y="230" text-anchor="middle"><tspan id="v-wp1-pump">--</tspan>%</text>
+
+  <!-- === Pipes Puffer -> WP (Ruecklauf blau, unten) === -->
+  <path class="pipe ret" d="M 490 480 H 360 V 340 H 240"/>
+  <!-- WP1 RL Sek. Temp nahe WP -->
+  <text class="pipe-lbl ret-t" x="260" y="353" font-size="11">
+    WP1 <tspan class="val" id="v-wp1-ret">--</tspan>
+  </text>
+  <!-- Anlagen-RL Temp nahe Puffer -->
+  <text class="pipe-lbl ret-t" x="360" y="498">RL <tspan class="val" id="v-return-main">--</tspan> deg C</text>
+
+  <!-- Volumenstrom + Mischer RL-Anhebung zwischen Pipes -->
+  <g transform="translate(290 270)">
+    <text fill="var(--muted)" font-size="10" text-anchor="middle">
+      <tspan fill="#79b8ff" font-weight="600" id="v-vol-flow">--</tspan> m3/h
+    </text>
+  </g>
+
+  <!-- === Pufferspeicher (x:490..650, y:120..520) === -->
   <g>
-    <path class="tank-body" d="M 470 140 Q 470 112 550 112 Q 630 112 630 140
-          L 630 480 Q 630 508 550 508 Q 470 508 470 480 Z" fill="url(#tank-grad)"/>
+    <path class="tank-body" d="M 490 145 Q 490 117 570 117 Q 650 117 650 145
+          L 650 500 Q 650 528 570 528 Q 490 528 490 500 Z" fill="url(#tank-grad)"/>
     <!-- Schichtungsgrenzen -->
-    <line class="tank-strat" x1="480" y1="200" x2="620" y2="200"/>
-    <line class="tank-strat" x1="480" y1="275" x2="620" y2="275"/>
-    <line class="tank-strat" x1="480" y1="350" x2="620" y2="350"/>
-    <line class="tank-strat" x1="480" y1="420" x2="620" y2="420"/>
+    <line class="tank-strat" x1="500" y1="210" x2="640" y2="210"/>
+    <line class="tank-strat" x1="500" y1="290" x2="640" y2="290"/>
+    <line class="tank-strat" x1="500" y1="370" x2="640" y2="370"/>
+    <line class="tank-strat" x1="500" y1="440" x2="640" y2="440"/>
     <!-- 4 Sensor-Tags links -->
     <g class="tank-tag" text-anchor="end">
-      <circle id="buf-dot-top" cx="470" cy="170" r="3" fill="#ff8a85"/>
-      <text x="462" y="174">T1 oben <tspan class="val" id="v-buf-top">--</tspan> deg C</text>
-      <circle id="buf-dot-topmid" cx="470" cy="240" r="3" fill="#ffc277"/>
-      <text x="462" y="244">T2 oben-M. <tspan class="val" id="v-buf-topmid">--</tspan> deg C</text>
-      <circle id="buf-dot-lowmid" cx="470" cy="310" r="3" fill="#ffe479"/>
-      <text x="462" y="314">T3 unten-M. <tspan class="val" id="v-buf-lowmid">--</tspan> deg C</text>
-      <circle id="buf-dot-bottom" cx="470" cy="450" r="3" fill="#79b8ff"/>
-      <text x="462" y="454">T4 unten <tspan class="val" id="v-buf-bottom">--</tspan> deg C</text>
+      <circle id="buf-dot-top" cx="490" cy="175" r="3" fill="#ff8a85"/>
+      <text x="482" y="179">T1 oben <tspan class="val" id="v-buf-top">--</tspan></text>
+      <circle id="buf-dot-topmid" cx="490" cy="250" r="3" fill="#ffc277"/>
+      <text x="482" y="254">T2 mitte-o. <tspan class="val" id="v-buf-topmid">--</tspan></text>
+      <circle id="buf-dot-lowmid" cx="490" cy="330" r="3" fill="#ffe479"/>
+      <text x="482" y="334">T3 mitte-u. <tspan class="val" id="v-buf-lowmid">--</tspan></text>
+      <circle id="buf-dot-bottom" cx="490" cy="465" r="3" fill="#79b8ff"/>
+      <text x="482" y="469">T4 unten <tspan class="val" id="v-buf-bottom">--</tspan></text>
     </g>
-    <text class="tank-label" x="550" y="530" text-anchor="middle">Pufferspeicher</text>
-    <text class="tank-sub" x="550" y="547" text-anchor="middle">Fuellstand <tspan class="val" id="v-buf-fill">--</tspan>%</text>
+    <!-- Puffer-Soll rechts im Tank -->
+    <text fill="var(--muted)" font-size="10" x="570" y="160" text-anchor="middle">
+      Soll <tspan fill="#d2a8ff" font-weight="700" id="v-buf-soll">--</tspan> deg C
+    </text>
+    <text class="tank-label" x="570" y="548" text-anchor="middle">Pufferspeicher</text>
+    <text class="tank-sub" x="570" y="565" text-anchor="middle">
+      Fuellstand <tspan class="val" id="v-buf-fill">--</tspan>%
+      &#160;&#160;<tspan id="v-buf-mode-txt">--</tspan>
+    </text>
   </g>
 
   <!-- === Pipes Puffer -> HK Verteiler === -->
-  <path class="pipe flow" d="M 630 180 H 700 V 210 H 760"/>
-  <path class="pipe flow" d="M 630 300 H 760"/>
-  <path class="pipe flow" d="M 630 400 H 700 V 390 H 760"/>
+  <path class="pipe flow" d="M 650 190 H 720 V 220 H 780"/>
+  <path class="pipe flow" d="M 650 310 H 780"/>
+  <path class="pipe flow" d="M 650 410 H 720 V 400 H 780"/>
 
-  <!-- === HK1 (y-Mitte: 210) === -->
+  <!-- === HK1 (y-Mitte: 220) === -->
   <g id="hk-row-1">
-    <path class="pipe flow" d="M 760 210 H 820"/>
-    <circle class="mix-ring" cx="845" cy="210" r="20"/>
-    <text class="sym" x="845" y="215">M</text>
-    <text class="mix-val" x="845" y="250"><tspan id="v-hk1-mix">--</tspan>%</text>
-    <path class="pipe flow" d="M 865 210 H 910"/>
-    <circle class="pump-ring" cx="935" cy="210" r="18"/>
-    <text class="sym" x="935" y="215">P</text>
-    <path class="pipe flow" d="M 953 210 H 990"/>
-    <g transform="translate(995 186)">
-      <rect class="hk-panel" width="240" height="50" rx="6"/>
+    <path class="pipe flow" d="M 780 220 H 840"/>
+    <circle class="mix-ring" cx="862" cy="220" r="18"/>
+    <text class="sym" x="862" y="225">M</text>
+    <text class="mix-val" x="862" y="255"><tspan id="v-hk1-mix">--</tspan>%</text>
+    <path class="pipe flow" d="M 880 220 H 920"/>
+    <circle class="pump-ring" cx="942" cy="220" r="16"/>
+    <text class="sym" x="942" y="225">P</text>
+    <path class="pipe flow" d="M 958 220 H 990"/>
+    <g transform="translate(995 196)">
+      <rect class="hk-panel" width="245" height="50" rx="6"/>
       <text class="hk-title" x="12" y="17">HK1 -- Heizkreis 1</text>
       <text class="hk-vals" x="12" y="36">
         VL <tspan class="val" id="v-hk1-ist">--</tspan> / Soll <tspan class="val" id="v-hk1-soll">--</tspan> deg C
@@ -605,18 +739,18 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
     </g>
   </g>
 
-  <!-- === HK2 (y-Mitte: 300) === -->
+  <!-- === HK2 (y-Mitte: 310) === -->
   <g id="hk-row-2">
-    <path class="pipe flow" d="M 760 300 H 820"/>
-    <circle class="mix-ring" cx="845" cy="300" r="20"/>
-    <text class="sym" x="845" y="305">M</text>
-    <text class="mix-val" x="845" y="340"><tspan id="v-hk2-mix">--</tspan>%</text>
-    <path class="pipe flow" d="M 865 300 H 910"/>
-    <circle class="pump-ring" cx="935" cy="300" r="18"/>
-    <text class="sym" x="935" y="305">P</text>
-    <path class="pipe flow" d="M 953 300 H 990"/>
-    <g transform="translate(995 276)">
-      <rect class="hk-panel" width="240" height="50" rx="6"/>
+    <path class="pipe flow" d="M 780 310 H 840"/>
+    <circle class="mix-ring" cx="862" cy="310" r="18"/>
+    <text class="sym" x="862" y="315">M</text>
+    <text class="mix-val" x="862" y="345"><tspan id="v-hk2-mix">--</tspan>%</text>
+    <path class="pipe flow" d="M 880 310 H 920"/>
+    <circle class="pump-ring" cx="942" cy="310" r="16"/>
+    <text class="sym" x="942" y="315">P</text>
+    <path class="pipe flow" d="M 958 310 H 990"/>
+    <g transform="translate(995 286)">
+      <rect class="hk-panel" width="245" height="50" rx="6"/>
       <text class="hk-title" x="12" y="17">HK2 -- Heizkreis 2</text>
       <text class="hk-vals" x="12" y="36">
         VL <tspan class="val" id="v-hk2-ist">--</tspan> / Soll <tspan class="val" id="v-hk2-soll">--</tspan> deg C
@@ -624,18 +758,18 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
     </g>
   </g>
 
-  <!-- === HK3 (y-Mitte: 390) === -->
+  <!-- === HK3 (y-Mitte: 400) === -->
   <g id="hk-row-3">
-    <path class="pipe flow" d="M 760 390 H 820"/>
-    <circle class="mix-ring" cx="845" cy="390" r="20"/>
-    <text class="sym" x="845" y="395">M</text>
-    <text class="mix-val" x="845" y="430"><tspan id="v-hk3-mix">--</tspan>%</text>
-    <path class="pipe flow" d="M 865 390 H 910"/>
-    <circle class="pump-ring" cx="935" cy="390" r="18"/>
-    <text class="sym" x="935" y="395">P</text>
-    <path class="pipe flow" d="M 953 390 H 990"/>
-    <g transform="translate(995 366)">
-      <rect class="hk-panel" width="240" height="50" rx="6"/>
+    <path class="pipe flow" d="M 780 400 H 840"/>
+    <circle class="mix-ring" cx="862" cy="400" r="18"/>
+    <text class="sym" x="862" y="405">M</text>
+    <text class="mix-val" x="862" y="435"><tspan id="v-hk3-mix">--</tspan>%</text>
+    <path class="pipe flow" d="M 880 400 H 920"/>
+    <circle class="pump-ring" cx="942" cy="400" r="16"/>
+    <text class="sym" x="942" y="405">P</text>
+    <path class="pipe flow" d="M 958 400 H 990"/>
+    <g transform="translate(995 376)">
+      <rect class="hk-panel" width="245" height="50" rx="6"/>
       <text class="hk-title" x="12" y="17">HK3 -- Heizkreis 3</text>
       <text class="hk-vals" x="12" y="36">
         VL <tspan class="val" id="v-hk3-ist">--</tspan> / Soll <tspan class="val" id="v-hk3-soll">--</tspan> deg C
@@ -644,107 +778,111 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
   </g>
 
   <!-- =============================================================== -->
-  <!--  ROW 3: Frischwasserstation (y: 570..680)                       -->
-  <!--  Heizseite: Puffer-Wasser raus/rein,  Trinkseite: kalt/warm     -->
+  <!--  ROW 3: Frischwasserstation am Puffer  (y: 580..750)            -->
+  <!--  Heizseite vom Puffer, Trinkseite Kaltwasser/Warmwasser         -->
   <!-- =============================================================== -->
 
-  <!-- Heizseite: Puffer oben rechts -> runter zur FWS (Vorlauf, rot) -->
-  <path class="pipe flow" d="M 630 200 H 660 V 595 H 630"/>
-  <!-- Heizseite: FWS Ruecklauf -> hoch -> Puffer unten rechts (blau) -->
-  <path class="pipe ret" d="M 630 645 H 660 V 450 H 630"/>
-
-  <!-- Heizseiten-Labels -->
-  <text fill="#ff8a85" font-size="10" font-weight="600" x="665" y="400">heiss</text>
-  <text fill="#79b8ff" font-size="10" font-weight="600" x="665" y="500">kalt</text>
+  <!-- Heizseite: Puffer rechts -> runter zur FWS (Vorlauf, rot) -->
+  <path class="pipe flow" d="M 650 210 H 680 V 630 H 650"/>
+  <!-- Heizseite: FWS Ruecklauf -> hoch -> Puffer rechts (blau) -->
+  <path class="pipe ret" d="M 650 690 H 680 V 465 H 650"/>
+  <text fill="#ff8a85" font-size="10" font-weight="600" x="685" y="600">heiss</text>
+  <text fill="#79b8ff" font-size="10" font-weight="600" x="685" y="710">kalt</text>
 
   <!-- FWS Gehaeuse -->
-  <g transform="translate(440 580)">
-    <rect fill="#141a24" stroke="#3b4252" stroke-width="2" x="0" y="0" width="190" height="80" rx="8"/>
-    <text fill="#e6edf3" font-size="12" font-weight="700" x="95" y="18" text-anchor="middle">Frischwasserstation</text>
-    <!-- Waermetauscher-Symbol (3 Wellenlinien) -->
-    <path d="M 20 32 Q 42 20 63 32 Q 84 44 105 32 Q 126 20 148 32 Q 169 44 170 32" fill="none" stroke="#ff9e64" stroke-width="2" opacity="0.7"/>
-    <path d="M 20 46 Q 42 34 63 46 Q 84 58 105 46 Q 126 34 148 46 Q 169 58 170 46" fill="none" stroke="#58a6ff" stroke-width="2" opacity="0.7"/>
-    <path d="M 20 60 Q 42 48 63 60 Q 84 72 105 60 Q 126 48 148 60 Q 169 72 170 60" fill="none" stroke="#ff9e64" stroke-width="1.5" opacity="0.4"/>
-    <text fill="var(--muted)" font-size="9" x="95" y="75" text-anchor="middle">Plattenwaermetauscher</text>
+  <g transform="translate(430 610)">
+    <rect fill="#141a24" stroke="#3b4252" stroke-width="2" x="0" y="0" width="220" height="100" rx="8"/>
+    <text fill="#e6edf3" font-size="12" font-weight="700" x="110" y="18" text-anchor="middle">Frischwasserstation</text>
+    <!-- Waermetauscher-Symbol -->
+    <path d="M 20 34 Q 50 22 80 34 Q 110 46 140 34 Q 170 22 200 34" fill="none" stroke="#ff9e64" stroke-width="2" opacity="0.7"/>
+    <path d="M 20 50 Q 50 38 80 50 Q 110 62 140 50 Q 170 38 200 50" fill="none" stroke="#58a6ff" stroke-width="2" opacity="0.7"/>
+    <path d="M 20 64 Q 50 52 80 64 Q 110 76 140 64 Q 170 52 200 64" fill="none" stroke="#ff9e64" stroke-width="1.5" opacity="0.4"/>
+    <text fill="var(--muted)" font-size="9" x="110" y="82" text-anchor="middle">Plattenwaermetauscher</text>
+    <!-- TWW Vorlauf-Temp im FWS-Kasten -->
+    <text fill="#ff9e64" font-size="11" font-weight="600" x="110" y="96" text-anchor="middle">
+      VL <tspan class="val" id="v-dhw-vl">--</tspan> deg C
+    </text>
   </g>
 
-  <!-- Trinkwasser: Kaltwasser rein von links -->
-  <path class="pipe" style="stroke:#58a6ff" d="M 100 645 H 440"/>
-  <text fill="#58a6ff" font-size="11" font-weight="600" x="100" y="638">Kaltwasser</text>
-  <!-- Pfeil-Symbol Kaltwasser -->
-  <polygon fill="#58a6ff" points="430,639 440,645 430,651" opacity="0.7"/>
-
-  <!-- Trinkwasser: Warmwasser raus nach links -->
-  <path class="pipe dhw" d="M 440 595 H 100"/>
-  <text fill="#ff9e64" font-size="11" font-weight="600" x="100" y="588">Warmwasser</text>
-  <!-- Pfeil-Symbol Warmwasser -->
-  <polygon fill="#ff9e64" points="110,589 100,595 110,601" opacity="0.7"/>
-
-  <!-- WW Austrittstemperatur -->
-  <g transform="translate(140 570)">
-    <rect class="box" width="110" height="42" rx="6"/>
-    <text class="lbl" x="10" y="14" style="font-size:9px">WW Austritt</text>
-    <text style="fill:#e6edf3;font-size:18px;font-weight:700" x="10" y="35"><tspan class="val" id="v-dhw">--</tspan><tspan style="fill:var(--muted);font-size:12px"> deg C</tspan></text>
+  <!-- TWW-Infopanel (Soll, Fuellstand, Speichertemps) rechts neben FWS -->
+  <g transform="translate(670 610)">
+    <rect class="box" width="200" height="100" rx="8"/>
+    <text class="lbl" x="14" y="18">Trinkwarmwasser (TWW)</text>
+    <text fill="var(--muted)" font-size="11" x="14" y="38">
+      Speicher oben <tspan fill="#ff8a85" font-weight="700" id="v-dhw-top">--</tspan>
+      &#160;unten <tspan fill="#79b8ff" font-weight="700" id="v-dhw-bot">--</tspan> deg C
+    </text>
+    <text fill="var(--muted)" font-size="11" x="14" y="58">
+      Soll <tspan fill="#d2a8ff" font-weight="700" id="v-dhw-soll">--</tspan> deg C
+      &#160;&#160;Fuellstand <tspan fill="#e6edf3" font-weight="700" id="v-dhw-fill">--</tspan>%
+    </text>
+    <text fill="var(--muted)" font-size="11" x="14" y="78">
+      Ladepumpe <tspan fill="#e6edf3" font-weight="700" id="v-dhw-pump">--</tspan>%
+      &#160;&#160;E-Heizstab <tspan fill="#e6edf3" font-weight="700" id="v-dhw-eh">--</tspan> h
+    </text>
   </g>
 
+  <!-- Kaltwasser rein von links -->
+  <path class="pipe" style="stroke:#58a6ff" d="M 100 690 H 430"/>
+  <text fill="#58a6ff" font-size="11" font-weight="600" x="100" y="683">Kaltwasser</text>
+  <polygon fill="#58a6ff" points="420,684 430,690 420,696" opacity="0.7"/>
+
+  <!-- Warmwasser raus nach links -->
+  <path class="pipe dhw" d="M 430 630 H 100"/>
+  <text fill="#ff9e64" font-size="11" font-weight="600" x="100" y="623">Warmwasser</text>
+  <polygon fill="#ff9e64" points="110,624 100,630 110,636" opacity="0.7"/>
+
   <!-- =============================================================== -->
-  <!--  ROW 4: Statusleiste (y: 710..880)                              -->
+  <!--  ROW 4: Statusleiste  (y: 790..960)                             -->
   <!-- =============================================================== -->
-  <g transform="translate(40 720)">
+  <g transform="translate(40 800)">
     <rect class="stats-bg" width="1200" height="170" rx="8"/>
-    <!-- Zeile 1 -->
+    <!-- Zeile 1: WP1 Details -->
     <g transform="translate(24 28)">
-      <text class="stat-lbl">Anlagendruck</text>
-      <text class="stat-v" y="32"><tspan class="val" id="v-psys">--</tspan><tspan class="u"> bar</tspan></text>
-    </g>
-    <g transform="translate(220 28)">
-      <text class="stat-lbl">PHX Austritt (VL Sek.)</text>
-      <text class="stat-v" y="32"><tspan class="val" id="v-phx-out">--</tspan><tspan class="u"> deg C</tspan></text>
-    </g>
-    <g transform="translate(460 28)">
-      <text class="stat-lbl">PHX Eintritt (RL Sek.)</text>
-      <text class="stat-v" y="32"><tspan class="val" id="v-phx-in">--</tspan><tspan class="u"> deg C</tspan></text>
-    </g>
-    <g transform="translate(700 28)">
-      <text class="stat-lbl">Sek.kreis RL (gedaempft)</text>
-      <text class="stat-v" y="32"><tspan class="val" id="v-sec-ret">--</tspan><tspan class="u"> deg C</tspan></text>
-    </g>
-    <g transform="translate(960 28)">
-      <text class="stat-lbl">WW Hysterese</text>
-      <text class="stat-v" y="32"><tspan class="val" id="v-dhw-hyst">--</tspan><tspan class="u"> K</tspan></text>
-    </g>
-    <!-- Zeile 2 -->
-    <g transform="translate(24 100)">
-      <text class="stat-lbl">Verdichter Betriebsstunden</text>
+      <text class="stat-lbl">WP1 Betriebsstunden</text>
       <text class="stat-v" y="32"><tspan class="val" id="v-cmp-h">--</tspan><tspan class="u"> h</tspan></text>
     </g>
-    <g transform="translate(320 100)">
-      <text class="stat-lbl">Verdichter Starts</text>
+    <g transform="translate(240 28)">
+      <text class="stat-lbl">WP1 Starts</text>
       <text class="stat-v" y="32"><tspan class="val" id="v-cmp-c">--</tspan></text>
+    </g>
+    <g transform="translate(430 28)">
+      <text class="stat-lbl">WP1 RL Hydraulikmodul</text>
+      <text class="stat-v" y="32"><tspan class="val" id="v-wp1-hyd">--</tspan><tspan class="u"> deg C</tspan></text>
+    </g>
+    <g transform="translate(680 28)">
+      <text class="stat-lbl">WP1 Mischer RL-Anhebung</text>
+      <text class="stat-v" y="32"><tspan class="val" id="v-wp1-mix">--</tspan><tspan class="u"> %</tspan></text>
+    </g>
+    <g transform="translate(940 28)">
+      <text class="stat-lbl">WP1 Geraeuschreduzierung</text>
+      <text class="stat-v" y="32"><tspan id="v-wp1-noise">--</tspan></text>
+    </g>
+    <!-- Zeile 2: Ext.WEZ + E-Heizstab + Erweitert -->
+    <g transform="translate(24 100)">
+      <text class="stat-lbl">Ext. Waermeerzeuger VL</text>
+      <text class="stat-v" y="32"><tspan class="val" id="v-ext-wez">--</tspan><tspan class="u"> deg C</tspan></text>
+    </g>
+    <g transform="translate(280 100)">
+      <text class="stat-lbl">Puffer E-Heizstab</text>
+      <text class="stat-v" y="32"><tspan class="val" id="v-buf-eh">--</tspan><tspan class="u"> h</tspan></text>
+    </g>
+    <g transform="translate(480 100)">
+      <text class="stat-lbl">WP1 Leistungsbegrenzung</text>
+      <text class="stat-v" y="32"><tspan class="val" id="v-wp1-plim">--</tspan><tspan class="u"> %</tspan></text>
+    </g>
+    <g transform="translate(720 100)">
+      <text class="stat-lbl">WP1 Abtau-Bedarf</text>
+      <text class="stat-v" y="32"><tspan class="val" id="v-wp1-defr">--</tspan><tspan class="u"> %</tspan></text>
+    </g>
+    <g transform="translate(940 100)">
+      <text class="stat-lbl">WP1 Volumenstrom</text>
+      <text class="stat-v" y="32"><tspan class="val" id="v-vol-flow2">--</tspan><tspan class="u"> m3/h</tspan></text>
     </g>
   </g>
 </svg>
 </div>
 
-<!-- Cloud section -->
-<section class="cloud-wrap" id="cloud-section" hidden>
-  <h2>Climatix Cloud -- Status</h2>
-  <div id="cloud-status" style="font-size:12px;color:var(--muted);margin:-4px 0 10px 2px">lade...</div>
-
-  <h2>Kaeltekreis</h2>
-  <div class="grid" id="grid-cloud-refrig"></div>
-
-  <h2>Heat pump</h2>
-  <div class="grid" id="grid-cloud-hp"></div>
-
-  <h2>General / Plant</h2>
-  <div class="grid" id="grid-cloud-general"></div>
-
-  <details>
-    <summary>Alle Cloud-Seiten (Rohdaten)</summary>
-    <pre id="cloud-raw"></pre>
-  </details>
-</section>
 
 <!-- ====== Charts Section ====== -->
 <section class="chart-section" id="chart-section">
@@ -762,7 +900,12 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
     <button class="preset" data-preset="puffer">Puffer</button>
     <button class="preset" data-preset="hk">Heizkreise</button>
     <button class="preset" data-preset="ww">Warmwasser</button>
-    <button class="preset" data-preset="druck">Druck</button>
+    <button class="preset" data-preset="wp1_temp">WP1 Temp.</button>
+    <button class="preset" data-preset="verdichter">Verdichter</button>
+    <button class="preset" data-preset="druck">Druck/Volumen</button>
+    <button class="preset" data-preset="mischer">Mischer</button>
+    <button class="preset" data-preset="pumpen">Pumpen/Leistung</button>
+    <button class="preset" data-preset="fuellstand">Fuellstand</button>
   </div>
   <div class="chart-container">
     <canvas id="main-chart"></canvas>
@@ -776,7 +919,24 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
   <pre id="raw"></pre>
 </details>
 </main>
-<footer>read-only | Modbus-Poll 3s | FC04 | Slave 1 | Cloud-Poll 15s</footer>
+</div><!-- /tab-dashboard -->
+
+<div id="tab-alle-daten" class="tab-pane">
+  <div class="data-filter">
+    <input type="text" id="data-search" placeholder="Suchen (Name, Adresse, Gruppe...)" autocomplete="off">
+    <span class="count" id="data-count"></span>
+  </div>
+  <div class="data-table-wrap">
+    <table class="data-table">
+      <thead><tr>
+        <th>Adresse</th><th>Gruppe</th><th>Name</th><th>Wert</th><th>Einheit</th>
+      </tr></thead>
+      <tbody id="data-tbody"></tbody>
+    </table>
+  </div>
+</div><!-- /tab-alle-daten -->
+
+<footer>read-only | Modbus-Poll 3s | FC04 | Slave 1 | Offizielles Register-Mapping (07/2025)</footer>
 </div>
 
 <!-- Settings Modal -->
@@ -950,30 +1110,59 @@ async function tick(){
         pad(v.clk_h.value)+":"+pad(v.clk_m.value)+":"+pad(v.clk_s.value);
     }
 
-    // Hydraulik - with dynamic colors
-    setVal("v-outdoor",     getv(v,"t_outdoor"),  1, tempColor);
-    setVal("v-flow-main",   getv(v,"t_flow_main"),1, tempColor);
-    setVal("v-return-main", getv(v,"t_return_main"),1,tempColor);
-    setVal("v-phx-out",     getv(v,"t_phx_out"),  1, tempColor);
-    setVal("v-phx-in",      getv(v,"t_phx_in"),   1, tempColor);
-    setVal("v-sec-ret",     getv(v,"t_sec_ret"),   1, tempColor);
-    setVal("v-psys",        getv(v,"p_sys"),       2, pressColor);
+    // System Betriebsart
+    const SYS_MODES={1:"Standby",2:"Heizen",3:"Kuehlen",4:"TWW",5:"Heizen+TWW",
+                     6:"Kuehlen+TWW",7:"Heiz.+Kuehl.",8:"Heiz.+Kuehl.+TWW",9:"Aus"};
+    const PLANT_MODES={1:"Aus",2:"Frostschutz",3:"Automatik"};
+    const WP_MODES={0:"Aus",1:"Standby",2:"CH Anlauf",3:"CH",4:"CH Nachlauf",5:"TWW Anlauf",
+                    6:"TWW",7:"TWW Nachlauf",8:"Abtauen",9:"EVU-Sperre",10:"Bereitschaft",
+                    11:"CH Leistung",12:"TWW Leistung",13:"Kuehlen",14:"Defrost",
+                    15:"Manuell",16:"Notbetrieb",17:"Notabschalt."};
+    const BUF_MODES={1:"Standby",2:"Heizen",3:"Kuehlen",4:"Frostschutz",5:"Abtaubereit."};
+    const NOISE_MODES={0:"Keine",1:"Leicht",2:"Stark"};
 
-    // Puffer - with dynamic dot colors
+    const sysEl=document.getElementById("v-sys-mode-txt");
+    if(sysEl){
+      const pm=getv(v,"plant_mode"), sm=getv(v,"system_mode");
+      sysEl.textContent=(PLANT_MODES[pm]||"--")+" / "+(SYS_MODES[sm]||"--");
+    }
+    setVal("v-flow-soll", getv(v,"t_flow_soll"), 0, tempColor);
+
+    // Aussentemperatur
+    setVal("v-outdoor", getv(v,"t_outdoor"), 1, tempColor);
+
+    // WP1 Box
+    setVal("v-comp-freq", getv(v,"wp1_comp_freq"), 0);
+    const wpModeEl=document.getElementById("v-wp1-mode-txt");
+    if(wpModeEl) wpModeEl.textContent=WP_MODES[getv(v,"wp1_op_mode")]||"--";
+    setVal("v-wp1-pwr",  getv(v,"wp1_power_soll"), 0);
+    setVal("v-psys",     getv(v,"wp1_pressure"),    2, pressColor);
+
+    // Pipes WP <-> Puffer
+    setVal("v-wp1-flow",    getv(v,"wp1_flow_temp"),  1, tempColor);
+    setVal("v-wp1-ret",     getv(v,"wp1_return_temp"),1, tempColor);
+    setVal("v-flow-main",   getv(v,"t_flow_main"),    1, tempColor);
+    setVal("v-return-main", getv(v,"t_return_main"),  1, tempColor);
+    setVal("v-wp1-pump",    getv(v,"wp1_pump_soll"),  0);
+    setVal("v-vol-flow",    getv(v,"wp1_volume_flow"),1);
+
+    // Puffer
     setVal("v-buf-top",    getv(v,"buf_top"),    1, tempColor);
     setVal("v-buf-topmid", getv(v,"buf_top_mid"),1, tempColor);
     setVal("v-buf-lowmid", getv(v,"buf_low_mid"),1, tempColor);
     setVal("v-buf-bottom", getv(v,"buf_bottom"), 1, tempColor);
     setVal("v-buf-fill",   getv(v,"buf_fill"),   0);
-    // Update dot colors
+    setVal("v-buf-soll",   getv(v,"buf_temp_soll"),0);
+    const bufModeEl=document.getElementById("v-buf-mode-txt");
+    if(bufModeEl) bufModeEl.textContent=BUF_MODES[getv(v,"buf_op_mode")]||"";
+    // Dot colors
     ["top","topmid","lowmid","bottom"].forEach((k,i)=>{
       const keys=["buf_top","buf_top_mid","buf_low_mid","buf_bottom"];
       const dot=document.getElementById("buf-dot-"+k);
       const t=getv(v,keys[i]);
       if(dot&&t!==null) dot.setAttribute("fill",tempColor(t));
     });
-
-    // Tank gradient update
+    // Tank gradient
     const tTop=getv(v,"buf_top"), tBot=getv(v,"buf_bottom");
     if(tTop!==null&&tBot!==null){
       const grad=document.getElementById("tank-grad");
@@ -986,18 +1175,35 @@ async function tick(){
       }
     }
 
-    // Warmwasser
-    setVal("v-dhw",      getv(v,"t_dhw"),    1, tempColor);
-    setVal("v-dhw-hyst", getv(v,"dhw_hyst"), 1);
-
     // Heizkreise
     setVal("v-hk1-ist",getv(v,"hk1_ist"),1,tempColor); setVal("v-hk1-soll",getv(v,"hk1_soll"),0); setVal("v-hk1-mix",getv(v,"hk1_mix"),0);
     setVal("v-hk2-ist",getv(v,"hk2_ist"),1,tempColor); setVal("v-hk2-soll",getv(v,"hk2_soll"),0); setVal("v-hk2-mix",getv(v,"hk2_mix"),0);
     setVal("v-hk3-ist",getv(v,"hk3_ist"),1,tempColor); setVal("v-hk3-soll",getv(v,"hk3_soll"),0); setVal("v-hk3-mix",getv(v,"hk3_mix"),0);
 
-    // Verdichter
-    setVal("v-cmp-h", getv(v,"cmp_hours"),0);
-    setVal("v-cmp-c", getv(v,"cmp_cycles"),0);
+    // Warmwasser
+    setVal("v-dhw-top",  getv(v,"dhw_temp_top"),    1, tempColor);
+    setVal("v-dhw-bot",  getv(v,"dhw_temp_bottom"), 1, tempColor);
+    setVal("v-dhw-soll", getv(v,"dhw_temp_soll"),   0);
+    setVal("v-dhw-fill", getv(v,"dhw_fill"),        0);
+    setVal("v-dhw-vl",   getv(v,"dhw_flow_temp"),   1, tempColor);
+    setVal("v-dhw-pump", getv(v,"dhw_pump_soll"),   0);
+    setVal("v-dhw-eh",   getv(v,"dhw_eheater_h"),   0);
+
+    // Status-Leiste
+    setVal("v-cmp-h",     getv(v,"wp1_hours"),         0);
+    setVal("v-cmp-c",     getv(v,"wp1_cycles"),        0);
+    setVal("v-wp1-hyd",   getv(v,"wp1_hyd_return"),    1, tempColor);
+    setVal("v-wp1-mix",   getv(v,"wp1_mixer"),         0);
+    const noiseEl=document.getElementById("v-wp1-noise");
+    if(noiseEl) noiseEl.textContent=NOISE_MODES[getv(v,"wp1_noise_red")]||"--";
+    setVal("v-ext-wez",   getv(v,"ext_wez_flow_temp"), 1, tempColor);
+    setVal("v-buf-eh",    getv(v,"buf_eheater_h"),     0);
+    setVal("v-wp1-plim",  getv(v,"wp1_power_limit"),   0);
+    setVal("v-wp1-defr",  getv(v,"wp1_defrost_lvl"),   0);
+    setVal("v-vol-flow2", getv(v,"wp1_volume_flow"),  1);
+
+    // Alle Daten Tabelle
+    updateDataTable(v);
 
     // Raw dump
     const rawEl=document.getElementById("raw");
@@ -1011,114 +1217,6 @@ async function tick(){
   }
 }
 
-// ============================================================
-// Cloud
-// ============================================================
-const cloudToggle=document.getElementById("cloud-toggle");
-const cloudLbl=document.getElementById("cloud-toggle-lbl");
-const cloudSection=document.getElementById("cloud-section");
-let cloudTimer=null;
-
-function fmtCloud(v,unit){
-  if(v===null||v===undefined) return "--";
-  const u=(unit||"").trim();
-  if(u.includes("*")){
-    const labels=u.split("*");
-    if(typeof v==="boolean") return v?labels[labels.length-1]:labels[0];
-    if(typeof v==="number"&&Number.isInteger(v)&&v>=0&&v<labels.length) return labels[v]||String(v);
-    return String(v);
-  }
-  if(typeof v==="boolean") return v?"ON":"OFF";
-  if(typeof v==="number"){
-    const s=Math.abs(v)>=100||Number.isInteger(v)?v.toString():v.toFixed(1);
-    return s+'<span class="unit">'+u+'</span>';
-  }
-  return v+'<span class="unit">'+u+'</span>';
-}
-function cloudCardColor(dp){
-  const u=(dp.unit||"").trim().toLowerCase();
-  const v=dp.value;
-  if(typeof v!=="number") return "";
-  if(u.includes("bar")||u.includes("press")) return pressColor(v);
-  if(u.includes("deg")||u.includes("c")||u.includes("temp")) return tempColor(v);
-  if(u.includes("%")) return pctColor(v);
-  return "";
-}
-function cloudCard(dp){
-  const c=cloudCardColor(dp);
-  const bar=c?'<div class="bar" style="background:'+c+'"></div>':"";
-  return '<div class="card">'+
-    '<div class="addr">'+((dp.page||"").split(" ").slice(-1)[0])+'</div>'+
-    '<div class="label">'+dp.name+'</div>'+
-    '<div class="value"'+(c?' style="color:'+c+'"':"")+'>'+fmtCloud(dp.value,dp.unit)+'</div>'+
-    bar+'</div>';
-}
-async function cloudTick(){
-  try{
-    const r=await fetch("/api/cloud",{cache:"no-store"});
-    const d=await r.json();
-    const st=document.getElementById("cloud-status");
-    if(!d.ok){
-      st.innerHTML='<span style="color:var(--err)">'+( d.error||"kein Token")+'</span>';
-      return;
-    }
-    st.innerHTML='verbunden | '+new Date(d.ts*1000).toLocaleTimeString();
-
-    const refrig=d.pages["Refrigeration circuit"]||{};
-    const hp=d.pages["Heat pump"]||{};
-    const gen={...(d.pages["General"]||{}),...(d.pages["Plant"]||{})};
-
-    const refrigOrder=[
-      "HPs.ProcD.HP1.InpReg.ComprCMD","HPs.ProcD.HP1.InpReg.ComprEnable",
-      "HPs.ProcD.HP1.InpReg.DischPress","HPs.ProcD.HP1.InpReg.SucPress",
-      "HPs.ProcD.HP1.InpReg.DischTemp","HPs.ProcD.HP1.InpReg.SucTemp",
-      "HPs.ProcD.HP1.InpReg.OilTemp","HPs.ProcD.HP1.InpReg.AirInletTemp",
-      "HPs.ProcD.HP1.InpReg.AirHtgExTemp","HPs.ProcD.HP1.InpReg.EvapOutHtgTemp",
-      "HPs.ProcD.HP1.InpReg.TempBeforeAccu","HPs.ProcD.HP1.InpReg.CondOutHtgTemp",
-      "HPs.ProcD.HP1.InpReg.CondOutClgTemp","HPs.ProcD.HP1.InpReg.BypJuncOutTemp",
-      "HPs.ProcD.HP1.InpReg.EEVHtgCMD","HPs.ProcD.HP1.InpReg.EEVClgCMD",
-      "HPs.ProcD.HP1.InpReg.BallValveCMD","HPs.ProcD.HP1.InpReg.FourValveCMD",
-      "HPs.ProcD.HP1.InpReg.FanRotSpeedReq","HPs.ProcD.HP1.InpReg.FanHeaterCMD",
-      "HPs.ProcD.HP1.InpReg.ElcHtgCondPan1","HPs.ProcD.HP1.InpReg.SupHtgBefAcc",
-      "HPs.ProcD.HP1.InpReg.SupHtgComprSuc","HPs.ProcD.HP1.InpReg.SupHtgAfterEvap",
-      "HPs.ProcD.HP1.InpReg.SecCircOpMode","HPs.ProcD.HP1.InpReg.DefrDetLevel",
-      "HPs.ProcD.HP1.InpReg.FanOpHours","HPs.ProcD.HP1.InpReg.FanOpCycles",
-      "HPs.ProcD.HP1.InpReg.ReversCycleCount","HPs.ProcD.HP1.InpReg.DefrostCounter",
-      "HPs.ProcD.HP1.InpReg.DelTPHXWatersAllt",
-    ];
-    document.getElementById("grid-cloud-refrig").innerHTML=
-      refrigOrder.filter(k=>refrig[k]).map(k=>cloudCard(refrig[k])).join("");
-    document.getElementById("grid-cloud-hp").innerHTML=
-      Object.values(hp).map(cloudCard).join("");
-    document.getElementById("grid-cloud-general").innerHTML=
-      Object.values(gen).map(cloudCard).join("");
-
-    const raw={};
-    for(const[pname,pdata] of Object.entries(d.pages)){
-      raw[pname]={};
-      for(const[k,val] of Object.entries(pdata))
-        raw[pname][val.name]=val.value+(val.unit||"");
-    }
-    document.getElementById("cloud-raw").textContent=JSON.stringify(raw,null,2);
-  }catch(e){
-    document.getElementById("cloud-status").innerHTML=
-      '<span style="color:var(--err)">'+e+'</span>';
-  }
-}
-function syncCloud(){
-  const on=cloudToggle.checked;
-  cloudLbl.classList.toggle("on",on);
-  cloudSection.hidden=!on;
-  if(on){
-    if(!cloudTimer){cloudTick();cloudTimer=setInterval(cloudTick,15000);}
-  }else{
-    if(cloudTimer){clearInterval(cloudTimer);cloudTimer=null;}
-  }
-}
-cloudToggle.checked=localStorage.getItem("cloudEnabled")==="1";
-cloudToggle.addEventListener("change",()=>{
-  localStorage.setItem("cloudEnabled",cloudToggle.checked?"1":"0");
-  syncCloud();
 });
 syncCloud();
 
@@ -1127,34 +1225,64 @@ syncCloud();
 // ============================================================
 const PRESETS={
   temps:{
-    keys:["t_outdoor","t_flow_main","t_return_main","t_phx_out","t_phx_in"],
-    labels:["Aussenluft","Vorlauf","Ruecklauf","PHX Austritt","PHX Eintritt"],
-    colors:["#58a6ff","#f85149","#3fb950","#ff9e64","#ffc277"],
+    keys:["t_outdoor","t_flow_main","t_return_main","t_flow_soll"],
+    labels:["Aussentemp.","Anlagenvorlauf","Anlagenruecklauf","VL-Soll"],
+    colors:["#58a6ff","#f85149","#3fb950","#d2a8ff"],
     unit:"deg C"
   },
   puffer:{
-    keys:["buf_top","buf_top_mid","buf_low_mid","buf_bottom"],
-    labels:["Oben","Oben-Mitte","Unten-Mitte","Unten"],
-    colors:["#f85149","#ff9e64","#ffc277","#58a6ff"],
+    keys:["buf_top","buf_top_mid","buf_low_mid","buf_bottom","buf_temp_soll"],
+    labels:["Oben","Oben-Mitte","Unten-Mitte","Unten","Soll"],
+    colors:["#f85149","#ff9e64","#ffc277","#58a6ff","#d2a8ff"],
     unit:"deg C"
   },
   hk:{
-    keys:["hk1_ist","hk2_ist","hk3_ist"],
-    labels:["HK1 Heizkreis 1","HK2 Heizkreis 2","HK3 Heizkreis 3"],
-    colors:["#f85149","#ff9e64","#d2a8ff"],
+    keys:["hk1_ist","hk1_soll","hk2_ist","hk2_soll","hk3_ist","hk3_soll"],
+    labels:["HK1 Ist","HK1 Soll","HK2 Ist","HK2 Soll","HK3 Ist","HK3 Soll"],
+    colors:["#f85149","#f8514980","#ff9e64","#ff9e6480","#d2a8ff","#d2a8ff80"],
     unit:"deg C"
   },
   ww:{
-    keys:["t_dhw","t_dhw_23","t_dhw_24"],
-    labels:["WW Ist","WW Sensor 23","WW Sensor 24"],
-    colors:["#ff9e64","#ffc277","#ffe479"],
+    keys:["dhw_temp_top","dhw_temp_bottom","dhw_temp_soll","dhw_flow_temp"],
+    labels:["Speicher oben","Speicher unten","Soll","Vorlauf"],
+    colors:["#ff9e64","#58a6ff","#d2a8ff","#ffc277"],
     unit:"deg C"
   },
+  wp1_temp:{
+    keys:["wp1_flow_temp","wp1_return_temp","wp1_hyd_return","wp1_temp_soll","ext_wez_flow_temp"],
+    labels:["WP1 VL Sek.","WP1 RL Sek.","WP1 RL Hydr.","WP1 Soll","Ext.WEZ VL"],
+    colors:["#f85149","#3fb950","#ffc277","#d2a8ff","#ff9e64"],
+    unit:"deg C"
+  },
+  verdichter:{
+    keys:["wp1_comp_freq"],
+    labels:["Verdichter Frequenz"],
+    colors:["#f85149"],
+    unit:"Hz"
+  },
   druck:{
-    keys:["p_sys","p_21"],
-    labels:["Anlagendruck","IR21 Druck"],
+    keys:["wp1_pressure","wp1_volume_flow"],
+    labels:["Wasserdruck (bar)","Volumenstrom (m3/h)"],
     colors:["#3fb950","#58a6ff"],
-    unit:"bar"
+    unit:""
+  },
+  mischer:{
+    keys:["hk1_mix","hk2_mix","hk3_mix","wp1_mixer"],
+    labels:["HK1 Mischer","HK2 Mischer","HK3 Mischer","WP1 RL-Anhebung"],
+    colors:["#f85149","#ff9e64","#d2a8ff","#ffc277"],
+    unit:"%"
+  },
+  pumpen:{
+    keys:["wp1_pump_soll","dhw_pump_soll","wp1_power_soll","wp1_power_limit"],
+    labels:["Sek.pumpe","TWW Ladepumpe","WP1 Leistung","WP1 Begrenzung"],
+    colors:["#58a6ff","#ff9e64","#f85149","#d2a8ff"],
+    unit:"%"
+  },
+  fuellstand:{
+    keys:["buf_fill","dhw_fill"],
+    labels:["Puffer Fuellstand","TWW Fuellstand"],
+    colors:["#58a6ff","#ff9e64"],
+    unit:"%"
   }
 };
 
@@ -1297,6 +1425,69 @@ function renderChart(data,preset){
   });
 }
 
+// ============================================================
+// Tabs
+// ============================================================
+document.querySelectorAll(".tab-btn").forEach(btn=>{
+  btn.addEventListener("click",()=>{
+    document.querySelectorAll(".tab-btn").forEach(b=>b.classList.remove("active"));
+    document.querySelectorAll(".tab-pane").forEach(p=>p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById("tab-"+btn.dataset.tab).classList.add("active");
+  });
+});
+
+// ============================================================
+// Alle Daten table
+// ============================================================
+const GROUP_LABELS={
+  system:"System",hydraulik:"Hydraulik",device:"Uhrzeit",ww:"Warmwasser (TWW)",
+  puffer:"Pufferspeicher",hk1:"Heizkreis 1",hk2:"Heizkreis 2",hk3:"Heizkreis 3",
+  ext_wez:"Ext. Waermeerzeuger",wp1:"Waermepumpe 1",energie:"Energiezaehler"
+};
+const GROUP_ORDER=["system","hydraulik","wp1","puffer","ww","hk1","hk2","hk3","ext_wez","energie","device"];
+let lastDataValues=null;
+
+function updateDataTable(values){
+  lastDataValues=values;
+  const tbody=document.getElementById("data-tbody");
+  const filter=(document.getElementById("data-search").value||"").toLowerCase();
+  const rows=[];
+  // Group values
+  const groups={};
+  for(const[key,v] of Object.entries(values)){
+    const g=v.group||"other";
+    if(!groups[g]) groups[g]=[];
+    groups[g].push({key,...v});
+  }
+  let count=0;
+  for(const g of GROUP_ORDER){
+    if(!groups[g]) continue;
+    const items=groups[g].sort((a,b)=>a.addr-b.addr);
+    for(const item of items){
+      const searchStr=(item.label+" "+item.key+" IR"+item.addr+" "+(GROUP_LABELS[g]||g)+" "+item.unit).toLowerCase();
+      if(filter&&!searchStr.includes(filter)) continue;
+      const valStr=typeof item.value==="number"?
+        (Number.isInteger(item.value)?item.value.toString():item.value.toFixed(1)):
+        String(item.value);
+      const color=item.unit&&(item.unit.includes("C")||item.unit.includes("°"))?tempColor(item.value):
+                  item.unit==="bar"?pressColor(item.value):"";
+      rows.push('<tr><td class="addr">IR['+item.addr+']</td>'+
+        '<td class="grp">'+(GROUP_LABELS[g]||g)+'</td>'+
+        '<td>'+item.label+'</td>'+
+        '<td class="val"'+(color?' style="color:'+color+'"':'')+'>'+valStr+'</td>'+
+        '<td class="unit-col">'+item.unit+'</td></tr>');
+      count++;
+    }
+  }
+  tbody.innerHTML=rows.join("");
+  document.getElementById("data-count").textContent=count+" Datenpunkte";
+}
+
+document.getElementById("data-search").addEventListener("input",()=>{
+  if(lastDataValues) updateDataTable(lastDataValues);
+});
+
 // Load Chart.js dynamically
 function loadChartJS(){
   return new Promise((resolve,reject)=>{
@@ -1367,22 +1558,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/values":
             with _lock:
                 payload = json.dumps(_snapshot, default=str).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self._cors()
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-            return
-        if path == "/api/cloud":
-            if not CLOUD_ENABLED:
-                snap = {"ok": False, "ts": time.time(),
-                        "error": "Cloud disabled -- set CLIMATIX_TOKEN env var and restart",
-                        "pages": {}}
-            else:
-                snap = climatix_cloud.snapshot()
-            payload = json.dumps(snap, default=str).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self._cors()
@@ -1473,8 +1648,6 @@ def main():
 
     t = threading.Thread(target=_poll_loop, daemon=True)
     t.start()
-    if CLOUD_ENABLED:
-        climatix_cloud.start()
     srv = HTTPServer(listen_addr, Handler)
     host = get_host()
     print(f"Vitocal dashboard: http://{listen_addr[0]}:{listen_addr[1]}/")
@@ -1482,7 +1655,6 @@ def main():
         print(f"Polling {host}:{PORT} slave={SLAVE} IR[{SCAN_START}..{SCAN_START+SCAN_COUNT-1}]")
     else:
         print("No host configured yet -- open the dashboard to set the IP address")
-    print(f"Climatix Cloud: {'ENABLED' if CLOUD_ENABLED else 'disabled (set CLIMATIX_TOKEN to enable)'}")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
