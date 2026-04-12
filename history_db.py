@@ -54,6 +54,19 @@ def init():
     c.execute("""
         CREATE INDEX IF NOT EXISTS idx_samples_key_ts ON samples(key, ts)
     """)
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS changelog (
+            ts       REAL NOT NULL,
+            addr     INTEGER NOT NULL,
+            key      TEXT NOT NULL,
+            label    TEXT,
+            old_val  REAL,
+            new_val  REAL,
+            verified INTEGER DEFAULT 0,
+            read_back REAL
+        )
+    """)
+    c.execute("CREATE INDEX IF NOT EXISTS idx_changelog_ts ON changelog(ts)")
     c.commit()
 
 
@@ -136,9 +149,35 @@ def downsample(series: list, max_points: int = 2000) -> list:
     return out
 
 
+def log_change(addr, key, label, old_val, new_val, verified, read_back):
+    """Log a Holding Register write to the changelog."""
+    c = _conn()
+    c.execute(
+        "INSERT INTO changelog(ts,addr,key,label,old_val,new_val,verified,read_back) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        [time.time(), addr, key, label, old_val, new_val, 1 if verified else 0, read_back],
+    )
+    c.commit()
+
+
+def query_changelog(limit=100):
+    """Return recent changelog entries, newest first."""
+    c = _conn()
+    rows = c.execute(
+        "SELECT ts, addr, key, label, old_val, new_val, verified, read_back "
+        "FROM changelog ORDER BY ts DESC LIMIT ?", [limit]
+    ).fetchall()
+    return [
+        {"ts": r[0], "addr": r[1], "key": r[2], "label": r[3],
+         "old_val": r[4], "new_val": r[5], "verified": bool(r[6]), "read_back": r[7]}
+        for r in rows
+    ]
+
+
 def cleanup_old(days: int = 90):
     """Delete samples older than N days."""
     cutoff = time.time() - days * 86400
     c = _conn()
     c.execute("DELETE FROM samples WHERE ts < ?", [cutoff])
+    c.execute("DELETE FROM changelog WHERE ts < ?", [cutoff])
     c.commit()

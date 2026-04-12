@@ -150,6 +150,48 @@ REGS = [
     (255,"nrg_wp1_dhw_th_ly", "WP1 Waerme WW Vorjahr",          "kWh", 1, False, "energie", 2),
 ]
 
+# ----------------------------------------------------------------------------
+# Holding registers (FC03/FC06) — writable setpoints and external requests.
+# Each entry: (addr, key, label, unit, scale, min_val, max_val, enum_map, group)
+#   enum_map: dict {raw_value: "Label"} or None for numeric values
+# Requires "Freigabe externe Anforderung" to be active on the heat pump.
+# ----------------------------------------------------------------------------
+HOLDING_REGS = [
+    # --- System / Anlage ---
+    (1,  "ext_heating_req",   "Ext. Anforderung Heizen",    "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "system"),
+    (2,  "ext_cooling_req",   "Ext. Anforderung Kuehlen",   "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "system"),
+    (4,  "ext_heating_temp",  "Ext. VL-Soll Heizen",        "°C",10, 0, 100, None,                                           "system"),
+    (5,  "ext_cooling_temp",  "Ext. VL-Soll Kuehlen",       "°C",10, 0, 100, None,                                           "system"),
+    (7,  "sg_ready_req",      "SG Ready Vorgabe",           "",   1, 0, 3,   {0:"EVU-Sperre",1:"Normal",2:"Erhoet",3:"Max"}, "system"),
+    (8,  "ext_outside_temp",  "Ext. Aussentemperatur",       "°C",10,-100,100,None,                                           "system"),
+    # --- TWW ---
+    (0,  "dhw_ext_request",   "TWW Ext. Anforderung",       "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "tww"),
+    (3,  "dhw_ext_temp_soll", "Ext. TWW-Soll",              "°C",10, 0, 100, None,                                           "tww"),
+    # --- WP1 Fremdsteuerung ---
+    (10, "wp1_ext_mode",      "WP1 Ext. Betriebsart",       "",   1, 0, 2,   {0:"Standby",1:"Heizen",2:"Kuehlen"},           "wp1"),
+    (11, "wp1_ext_ctrl",      "WP1 Regelungsmethode",        "",   1, 0, 1,   {0:"Leistung",1:"Temperatur"},                  "wp1"),
+    (12, "wp1_ext_power",     "WP1 Ext. Leistungs-Soll",    "%",  1, 0, 100, None,                                           "wp1"),
+    (13, "wp1_ext_temp",      "WP1 Ext. VL-Soll",           "°C",10, 0, 100, None,                                           "wp1"),
+    (14, "wp1_block_defrost", "WP1 Abtau Sperre",           "",   1, 0, 1,   {0:"Freigegeben",1:"Gesperrt"},                 "wp1"),
+    # --- HK1 ---
+    (36, "hk1_ext_heat_req",  "HK1 Ext. Heizen",            "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "hk1"),
+    (37, "hk1_ext_heat_temp", "HK1 Ext. Soll Heizen",       "°C",10, 0, 100, None,                                           "hk1"),
+    (38, "hk1_ext_cool_req",  "HK1 Ext. Kuehlen",           "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "hk1"),
+    (39, "hk1_ext_cool_temp", "HK1 Ext. Soll Kuehlen",      "°C",10, 0, 100, None,                                           "hk1"),
+    # --- HK2 ---
+    (40, "hk2_ext_heat_req",  "HK2 Ext. Heizen",            "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "hk2"),
+    (41, "hk2_ext_heat_temp", "HK2 Ext. Soll Heizen",       "°C",10, 0, 100, None,                                           "hk2"),
+    (42, "hk2_ext_cool_req",  "HK2 Ext. Kuehlen",           "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "hk2"),
+    (43, "hk2_ext_cool_temp", "HK2 Ext. Soll Kuehlen",      "°C",10, 0, 100, None,                                           "hk2"),
+    # --- HK3 ---
+    (44, "hk3_ext_heat_req",  "HK3 Ext. Heizen",            "",   1, 0, 1,   {0:"AUS",1:"EIN"},                              "hk3"),
+    (45, "hk3_ext_heat_temp", "HK3 Ext. Soll Heizen",       "°C",10, 0, 100, None,                                           "hk3"),
+]
+
+# Lookup by addr and key for quick access
+_HR_BY_ADDR = {r[0]: r for r in HOLDING_REGS}
+_HR_BY_KEY = {r[1]: r for r in HOLDING_REGS}
+
 # Build lookup for DWORD registers (width=2): addr -> True
 _DWORD_ADDRS = {r[0] for r in REGS if len(r) > 7 and r[7] == 2}
 
@@ -206,6 +248,7 @@ def get_host():
 # ----------------------------------------------------------------------------
 _lock = threading.Lock()
 _snapshot = {"ts": 0, "ok": False, "error": None, "values": {}, "raw": {}}
+_hr_snapshot = {"ts": 0, "ok": False, "values": {}}
 
 
 def _decode(raw_by_addr):
@@ -233,6 +276,95 @@ def _decode(raw_by_addr):
             "group": group,
         }
     return out
+
+
+def _read_holdings(client):
+    """Read all defined Holding Registers and update _hr_snapshot."""
+    hr_addrs = sorted(_HR_BY_ADDR.keys())
+    if not hr_addrs:
+        return
+    start = min(hr_addrs)
+    count = max(hr_addrs) - start + 1
+    try:
+        r = client.read_holding_registers(address=start, count=count, device_id=SLAVE)
+        if r and not r.isError():
+            vals = {}
+            for addr, reg in _HR_BY_ADDR.items():
+                idx = addr - start
+                if idx < 0 or idx >= len(r.registers):
+                    continue
+                raw = r.registers[idx]
+                _, key, label, unit, scale, mn, mx, enum_map, group = reg
+                val = raw / scale if scale != 1 else raw
+                vals[key] = {
+                    "addr": addr, "label": label, "unit": unit, "value": val,
+                    "raw": raw, "scale": scale, "min": mn, "max": mx,
+                    "enum": enum_map, "group": group,
+                }
+            with _lock:
+                _hr_snapshot.update(ts=time.time(), ok=True, values=vals)
+    except Exception:
+        pass
+
+
+def _write_holding(addr, value):
+    """Write a single Holding Register, read back to verify, log change.
+    Returns dict with result info."""
+    reg = _HR_BY_ADDR.get(addr)
+    if not reg:
+        return {"ok": False, "error": f"Unknown HR address {addr}"}
+    _, key, label, unit, scale, mn, mx, enum_map, group = reg
+
+    # Convert display value to raw
+    raw_value = int(round(value * scale))
+    raw_min = int(mn * scale)
+    raw_max = int(mx * scale)
+    if raw_value < raw_min or raw_value > raw_max:
+        return {"ok": False, "error": f"Wert {value} ausserhalb {mn}..{mx}"}
+
+    # Get old value
+    with _lock:
+        old_info = _hr_snapshot.get("values", {}).get(key, {})
+    old_val = old_info.get("value")
+
+    host = get_host()
+    if not host:
+        return {"ok": False, "error": "Keine IP konfiguriert"}
+
+    try:
+        client = ModbusTcpClient(host, port=PORT, timeout=3)
+        client.connect()
+        # Write
+        w = client.write_register(address=addr, value=raw_value, device_id=SLAVE)
+        if w.isError():
+            client.close()
+            return {"ok": False, "error": f"Schreibfehler: {w}"}
+        # Read back to verify
+        time.sleep(0.3)
+        r = client.read_holding_registers(address=addr, count=1, device_id=SLAVE)
+        client.close()
+
+        if r and not r.isError():
+            read_back_raw = r.registers[0]
+            read_back = read_back_raw / scale if scale != 1 else read_back_raw
+            verified = (read_back_raw == raw_value)
+        else:
+            read_back = None
+            verified = False
+
+        # Log to changelog
+        try:
+            history_db.log_change(addr, key, label, old_val, value, verified, read_back)
+        except Exception:
+            pass
+
+        return {
+            "ok": True, "verified": verified,
+            "addr": addr, "key": key, "label": label,
+            "old_val": old_val, "new_val": value, "read_back": read_back,
+        }
+    except Exception as e:
+        return {"ok": False, "error": repr(e)}
 
 
 def _poll_loop():
@@ -278,6 +410,8 @@ def _poll_loop():
                     history_db.log_snapshot(values)
                 except Exception:
                     pass
+                # Also read Holding Registers (FC03) for control panel
+                _read_holdings(client)
             else:
                 with _lock:
                     _snapshot.update(ts=time.time(), ok=False, error=str(r))
@@ -505,6 +639,46 @@ svg.schem{display:block;min-width:900px;width:100%;height:auto;font-family:inher
 .data-filter input:focus{border-color:var(--accent)}
 .data-filter .count{color:var(--muted);font-size:12px}
 
+/* ========== Steuerung Tab ========== */
+.ctrl-wrap{padding:16px;max-width:1360px;margin:0 auto}
+.ctrl-warn{background:#2a1c1c;border:1px solid #5a3030;border-radius:8px;padding:12px 16px;
+           margin-bottom:16px;font-size:13px;color:#ff9e64}
+.ctrl-warn b{color:#f85149}
+.ctrl-group{margin-bottom:20px}
+.ctrl-group-title{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;
+                  color:var(--muted);margin-bottom:10px;display:flex;align-items:center;gap:8px}
+.ctrl-group-title::after{content:"";flex:1;height:1px;background:var(--border)}
+.ctrl-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.ctrl-card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px;
+           position:relative;transition:.2s}
+.ctrl-card:hover{border-color:#3a4555}
+.ctrl-card .c-label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+.ctrl-card .c-addr{position:absolute;top:8px;right:12px;font-size:10px;color:#343b44;font-family:ui-monospace,monospace}
+.ctrl-card .c-current{font-size:12px;color:var(--muted);margin:6px 0 8px}
+.ctrl-card .c-current b{color:var(--text);font-size:14px}
+.ctrl-card .c-row{display:flex;gap:8px;align-items:center}
+.ctrl-card select,.ctrl-card input[type=number]{
+  flex:1;padding:8px 10px;border:1px solid var(--border);border-radius:6px;
+  background:var(--bg);color:var(--text);font-size:14px;font-family:inherit;outline:none}
+.ctrl-card select:focus,.ctrl-card input:focus{border-color:var(--accent)}
+.ctrl-card .c-unit{color:var(--muted);font-size:13px;min-width:30px}
+.ctrl-card .c-btn{padding:8px 16px;border:none;border-radius:6px;background:var(--accent);
+                  color:#fff;font-size:13px;font-weight:600;cursor:pointer;transition:.15s;white-space:nowrap}
+.ctrl-card .c-btn:hover{background:#4090ef}
+.ctrl-card .c-btn:disabled{opacity:.4;cursor:not-allowed}
+.ctrl-card .c-status{font-size:12px;margin-top:6px;min-height:18px}
+.c-ok{color:var(--ok)} .c-err{color:var(--err)} .c-pending{color:var(--warn)}
+
+/* Changelog */
+.changelog-section{margin-top:24px}
+.changelog-table{width:100%;border-collapse:collapse;font-size:12px}
+.changelog-table th{text-align:left;padding:6px 10px;color:var(--muted);font-size:11px;
+                    text-transform:uppercase;border-bottom:2px solid var(--border);
+                    position:sticky;top:0;background:var(--bg)}
+.changelog-table td{padding:5px 10px;border-bottom:1px solid var(--border)}
+.changelog-table tr:hover{background:var(--panel2)}
+.changelog-wrap{max-height:400px;overflow-y:auto;border:1px solid var(--border);border-radius:8px}
+
 details{margin-top:14px}
 details summary{cursor:pointer;color:var(--accent);font-size:12px}
 #raw{font:12px/1.5 ui-monospace,monospace;color:var(--muted);
@@ -587,6 +761,7 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
 <div class="tab-bar">
   <button class="tab-btn active" data-tab="dashboard">Dashboard</button>
   <button class="tab-btn" data-tab="alle-daten">Alle Daten</button>
+  <button class="tab-btn" data-tab="steuerung">Steuerung</button>
 </div>
 
 <div id="tab-dashboard" class="tab-pane active">
@@ -938,6 +1113,25 @@ footer{padding:14px 16px;color:var(--muted);font-size:11px;text-align:center;
     </table>
   </div>
 </div><!-- /tab-alle-daten -->
+
+<div id="tab-steuerung" class="tab-pane">
+<div class="ctrl-wrap">
+  <div class="ctrl-warn">
+    <b>Achtung:</b> Hier werden Werte direkt an die Waermepumpe geschrieben (Holding Register, FC06).
+    Die <b>Freigabe externe Anforderung</b> muss am Bedienteil der WP aktiviert sein, damit Sollwerte uebernommen werden.
+  </div>
+  <div id="ctrl-controls"></div>
+  <div class="changelog-section">
+    <div class="ctrl-group-title">Aenderungslog</div>
+    <div class="changelog-wrap">
+      <table class="changelog-table">
+        <thead><tr><th>Zeit</th><th>Register</th><th>Beschreibung</th><th>Alt</th><th>Neu</th><th>Verifiziert</th><th>Rueckgelesen</th></tr></thead>
+        <tbody id="changelog-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+</div><!-- /tab-steuerung -->
 
 <footer>read-only | Modbus-Poll 3s | FC04 | Slave 1 | Offizielles Register-Mapping (07/2025)</footer>
 </div>
@@ -1488,6 +1682,135 @@ document.getElementById("data-search").addEventListener("input",()=>{
   if(lastDataValues) updateDataTable(lastDataValues);
 });
 
+// ============================================================
+// Steuerung (Holding Register Controls)
+// ============================================================
+const CTRL_GROUPS=[
+  {key:"system",label:"Anlage / System"},
+  {key:"tww",label:"Trinkwarmwasser"},
+  {key:"wp1",label:"Waermepumpe 1"},
+  {key:"hk1",label:"Heizkreis 1"},
+  {key:"hk2",label:"Heizkreis 2"},
+  {key:"hk3",label:"Heizkreis 3"},
+];
+
+let ctrlBuilt=false;
+let hrData={};
+
+function buildControls(holdings){
+  const container=document.getElementById("ctrl-controls");
+  if(!container) return;
+  container.innerHTML="";
+  const vals=holdings.values||{};
+  for(const grp of CTRL_GROUPS){
+    const items=Object.values(vals).filter(v=>v.group===grp.key);
+    if(!items.length) continue;
+    items.sort((a,b)=>a.addr-b.addr);
+    let html='<div class="ctrl-group"><div class="ctrl-group-title">'+grp.label+'</div><div class="ctrl-grid">';
+    for(const item of items){
+      const cur=item.enum?
+        (item.enum[String(Math.round(item.value))]||item.value):
+        (typeof item.value==="number"?(item.value%1?item.value.toFixed(1):item.value):item.value);
+      html+='<div class="ctrl-card" data-key="'+item.addr+'">';
+      html+='<div class="c-addr">HR['+item.addr+']</div>';
+      html+='<div class="c-label">'+item.label+'</div>';
+      html+='<div class="c-current">Aktuell: <b id="c-cur-'+item.addr+'">'+cur+'</b>'+(item.unit?' '+item.unit:'')+'</div>';
+      html+='<div class="c-row">';
+      if(item.enum){
+        html+='<select id="c-in-'+item.addr+'">';
+        for(const[k,v] of Object.entries(item.enum)){
+          const sel=parseInt(k)===Math.round(item.value)?" selected":"";
+          html+='<option value="'+k+'"'+sel+'>'+v+'</option>';
+        }
+        html+='</select>';
+      } else {
+        const step=item.scale>1?String(1/item.scale):"1";
+        html+='<input type="number" id="c-in-'+item.addr+'" value="'+item.value+'" min="'+item.min+'" max="'+item.max+'" step="'+step+'">';
+        if(item.unit) html+='<span class="c-unit">'+item.unit+'</span>';
+      }
+      html+='<button class="c-btn" onclick="writeHR('+item.addr+')">Senden</button>';
+      html+='</div>';
+      html+='<div class="c-status" id="c-st-'+item.addr+'"></div>';
+      html+='</div>';
+    }
+    html+='</div></div>';
+    container.innerHTML+=html;
+  }
+  ctrlBuilt=true;
+}
+
+function updateControlValues(holdings){
+  const vals=holdings.values||{};
+  for(const[key,item] of Object.entries(vals)){
+    const curEl=document.getElementById("c-cur-"+item.addr);
+    if(!curEl) continue;
+    const cur=item.enum?
+      (item.enum[String(Math.round(item.value))]||item.value):
+      (typeof item.value==="number"?(item.value%1?item.value.toFixed(1):item.value):item.value);
+    curEl.textContent=cur+(item.unit?" "+item.unit:"");
+  }
+}
+
+async function writeHR(addr){
+  const input=document.getElementById("c-in-"+addr);
+  const status=document.getElementById("c-st-"+addr);
+  if(!input||!status) return;
+  const value=parseFloat(input.value);
+  if(isNaN(value)){status.innerHTML='<span class="c-err">Ungueltiger Wert</span>';return;}
+  status.innerHTML='<span class="c-pending">Sende...</span>';
+  try{
+    const r=await fetch("/api/write",{method:"POST",headers:{"Content-Type":"application/json"},
+                                       body:JSON.stringify({addr:addr,value:value})});
+    const d=await r.json();
+    if(d.ok&&d.verified){
+      status.innerHTML='<span class="c-ok">&#10003; Verifiziert (rueckgelesen: '+d.read_back+')</span>';
+    } else if(d.ok&&!d.verified){
+      status.innerHTML='<span class="c-err">&#10007; Geschrieben, aber Verifikation fehlgeschlagen (gelesen: '+d.read_back+')</span>';
+    } else {
+      status.innerHTML='<span class="c-err">Fehler: '+(d.error||"unbekannt")+'</span>';
+    }
+    // Refresh holdings + changelog
+    setTimeout(()=>{loadHoldings();loadChangelog();},500);
+  }catch(e){
+    status.innerHTML='<span class="c-err">'+e+'</span>';
+  }
+}
+
+async function loadHoldings(){
+  try{
+    const r=await fetch("/api/holdings",{cache:"no-store"});
+    hrData=await r.json();
+    if(!ctrlBuilt) buildControls(hrData);
+    else updateControlValues(hrData);
+  }catch(e){}
+}
+
+async function loadChangelog(){
+  try{
+    const r=await fetch("/api/changelog");
+    const entries=await r.json();
+    const tbody=document.getElementById("changelog-tbody");
+    if(!tbody) return;
+    if(!entries.length){tbody.innerHTML='<tr><td colspan="7" style="color:var(--muted);text-align:center;padding:20px">Noch keine Aenderungen</td></tr>';return;}
+    tbody.innerHTML=entries.map(e=>{
+      const dt=new Date(e.ts*1000);
+      const time=dt.toLocaleDateString("de-DE")+' '+dt.toLocaleTimeString("de-DE");
+      const vOld=e.old_val!==null?e.old_val:"--";
+      const vNew=e.new_val!==null?e.new_val:"--";
+      const vRead=e.read_back!==null?e.read_back:"--";
+      const vIcon=e.verified?'<span class="c-ok">&#10003; Ja</span>':'<span class="c-err">&#10007; Nein</span>';
+      return '<tr><td>'+time+'</td><td>HR['+e.addr+']</td><td>'+e.label+'</td><td>'+vOld+'</td><td><b>'+vNew+'</b></td><td>'+vIcon+'</td><td>'+vRead+'</td></tr>';
+    }).join("");
+  }catch(e){}
+}
+
+// Load controls when steuerung tab is shown
+document.querySelectorAll(".tab-btn").forEach(btn=>{
+  if(btn.dataset.tab==="steuerung"){
+    btn.addEventListener("click",()=>{loadHoldings();loadChangelog();});
+  }
+});
+
 // Load Chart.js dynamically
 function loadChartJS(){
   return new Promise((resolve,reject)=>{
@@ -1603,6 +1926,27 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
+        if path == "/api/holdings":
+            with _lock:
+                payload = json.dumps(_hr_snapshot, default=str).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self._cors()
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if path == "/api/changelog":
+            entries = history_db.query_changelog(200)
+            payload = json.dumps(entries, default=str).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self._cors()
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         self.send_error(404)
 
     def do_POST(self):
@@ -1618,6 +1962,25 @@ class Handler(BaseHTTPRequestHandler):
                 save_config({"host": host})
                 payload = json.dumps({"ok": True, "host": host}).encode("utf-8")
                 self.send_response(200)
+            except Exception as e:
+                payload = json.dumps({"ok": False, "error": str(e)}).encode("utf-8")
+                self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self._cors()
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if path == "/api/write":
+            length = int(self.headers.get("Content-Length", 0))
+            body = self.rfile.read(length)
+            try:
+                req = json.loads(body)
+                addr = int(req["addr"])
+                value = float(req["value"])
+                result = _write_holding(addr, value)
+                payload = json.dumps(result, default=str).encode("utf-8")
+                self.send_response(200 if result.get("ok") else 400)
             except Exception as e:
                 payload = json.dumps({"ok": False, "error": str(e)}).encode("utf-8")
                 self.send_response(400)
