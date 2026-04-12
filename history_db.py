@@ -20,7 +20,9 @@ import threading
 import time
 from contextlib import contextmanager
 
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vitocal_history.db")
+import sys as _sys
+_BASE_DIR = os.path.dirname(os.path.abspath(_sys.executable if getattr(_sys, 'frozen', False) else __file__))
+DB_PATH = os.path.join(_BASE_DIR, "vitocal_history.db")
 
 _local = threading.local()
 

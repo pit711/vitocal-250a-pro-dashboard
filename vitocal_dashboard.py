@@ -16,6 +16,7 @@ marked "?" where meaning is not yet verified.
 import argparse
 import json
 import os
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -25,7 +26,9 @@ from pymodbus.client import ModbusTcpClient
 
 import history_db
 
-CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+# When frozen (PyInstaller), resolve paths relative to the .exe, not the temp dir
+_BASE_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, 'frozen', False) else __file__))
+CONFIG_PATH = os.path.join(_BASE_DIR, "config.json")
 
 PORT = 502
 SLAVE = 1
