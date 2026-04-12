@@ -2,8 +2,12 @@
 
 Quelle: Offizielle Viessmann Datenpunktliste (07/2025).
 
-> **Hinweis:** Sollwert-Register (Setpoints) liefern in der Praxis ganzzahlige Grad (Faktor 1),
-> obwohl die Doku Faktor 10 angibt. Istwerte haben korrekt Faktor 10.
+> **Wichtige Abweichungen zur offiziellen Doku** -- siehe [Firmware-Erkenntnisse.md](Firmware-Erkenntnisse.md)
+>
+> - Sollwert-Register liefern ganzzahlige Grad (Faktor 1), nicht Faktor 10
+> - IR[90] Volumenstrom und IR[92] Verdichterfrequenz werden von der Firmware nicht befuellt (immer 0)
+> - IR[93..134] (WP2-4) sind komplett leer (nur WP1 angeschlossen)
+> - Holding-Register Temperaturen ebenfalls Faktor 1 statt 10
 
 ## Inhaltsverzeichnis
 
