@@ -4,6 +4,12 @@
 
 ---
 
+## Disclaimer
+
+This project is not affiliated with, endorsed by, or associated with Viessmann Group or Siemens AG. Viessmann, Vitocal, Siemens, and Climatix are registered trademarks of their respective owners. This software is an independent, community-developed tool for interoperability purposes.
+
+---
+
 ## Deutsch
 
 Lokales Echtzeit-Dashboard fuer die **Viessmann Vitocal 250-A Pro** Waermepumpe mit Siemens Climatix-Steuerung. Rein lokaler Betrieb per **Modbus/TCP** -- keine Cloud, keine externen Abhaengigkeiten.

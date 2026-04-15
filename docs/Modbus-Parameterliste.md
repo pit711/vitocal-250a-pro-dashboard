@@ -1,3 +1,5 @@
+> **Hinweis:** Diese Parameterliste basiert auf der offiziellen Viessmann Datenpunktliste (07/2025) und wird hier ausschließlich zum Zweck der Interoperabilität gemäß EU-Richtlinie 2009/24/EG (Software-Richtlinie, Art. 6) dokumentiert. Alle Markenrechte liegen bei der Viessmann Group.
+
 # Modbus-Parameterliste Vitocontrol 250-A Pro
 
 Quelle: Offizielle Viessmann Datenpunktliste (07/2025).
