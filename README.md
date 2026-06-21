@@ -1,5 +1,8 @@
 # Vitocal 250-A Pro Dashboard
 
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-support-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/711it)
+[![PayPal](https://img.shields.io/badge/PayPal-tip-00457C?logo=paypal&logoColor=white)](https://paypal.me/711IT)
+
 [Deutsch](#deutsch) | [English](#english)
 
 ---
@@ -147,6 +150,13 @@ Andere Vitocal-Modelle mit Climatix-Steuerung koennten kompatibel sein, die Regi
 
 MIT License -- siehe [LICENSE](LICENSE)
 
+### Unterstützen
+
+Das Projekt ist kostenlos und werbefrei. Wenn es dir hilft, hält ein kleines Trinkgeld es am Leben:
+
+- ☕ **Ko-fi:** https://ko-fi.com/711it
+- 💸 **PayPal:** https://paypal.me/711IT
+
 ---
 
 ## English
@@ -231,3 +241,10 @@ Other Vitocal models with Climatix controllers may be compatible, but register l
 ### License
 
 MIT License -- see [LICENSE](LICENSE)
+
+### Support
+
+This project is free and open-source. If it's useful to you, a small tip keeps it going:
+
+- ☕ **Ko-fi:** https://ko-fi.com/711it
+- 💸 **PayPal:** https://paypal.me/711IT
