@@ -32,7 +32,7 @@ Register-Mapping basiert auf der **offiziellen Viessmann Modbus-Parameterliste**
 - **Windows .exe** -- Standalone-Version ohne Python-Installation (PyInstaller), siehe [Releases](https://github.com/pit711/vitocal-250a-pro-dashboard/releases)
 - **Mobilfreundlich** -- Responsive Design fuer Smartphone, Tablet und Desktop
 - **Konfigurierbar** -- IP-Adresse ueber UI, CLI oder config.json; Setup-Screen beim ersten Start
-- **Zero Dependencies** -- Nur `pymodbus` als Python-Abhaengigkeit, kein Framework, kein Build-Schritt
+- **Abhaengigkeiten** -- Nur `pymodbus` als Python-Abhaengigkeit, kein Framework, kein Build-Schritt
 
 ### Voraussetzungen
 
@@ -150,9 +150,9 @@ Andere Vitocal-Modelle mit Climatix-Steuerung koennten kompatibel sein, die Regi
 
 MIT License -- siehe [LICENSE](LICENSE)
 
-### Unterstützen
+### Unterstützung
 
-Das Projekt ist kostenlos und werbefrei. Wenn es dir hilft, hält ein kleines Trinkgeld es am Leben:
+Das Projekt ist kostenlos und werbefrei. Trinkgeld:
 
 - ☕ **Ko-fi:** https://ko-fi.com/711it
 - 💸 **PayPal:** https://paypal.me/711IT
@@ -178,7 +178,7 @@ Register mapping based on the **official Viessmann Modbus parameter list** (Vito
 - **Windows .exe** -- Standalone version without Python installation (PyInstaller), see [Releases](https://github.com/pit711/vitocal-250a-pro-dashboard/releases)
 - **Mobile-friendly** -- Responsive design for phone, tablet, and desktop
 - **Configurable** -- IP via UI, CLI, or config.json; setup screen on first launch
-- **Zero dependencies** -- Only `pymodbus` as Python dependency, no framework, no build step
+- **Dependencies** -- Only `pymodbus` as Python dependency, no framework, no build step
 
 ### Requirements
 
@@ -244,7 +244,7 @@ MIT License -- see [LICENSE](LICENSE)
 
 ### Support
 
-This project is free and open-source. If it's useful to you, a small tip keeps it going:
+This project is free and open-source. Tips:
 
 - ☕ **Ko-fi:** https://ko-fi.com/711it
 - 💸 **PayPal:** https://paypal.me/711IT
